@@ -3,10 +3,10 @@ import os
 
 public let log = Logger(subsystem: "io.alberti42.SpaceJumper", category: "switch")
 
-/// Switches Spaces: show the new Space, make it current, hide the others.
-/// WindowServer does this at once; the Dock, which draws macOS's slide, is not
-/// involved. With an `animationDuration`, the switcher draws its own slide by
-/// shifting the two Spaces on screen before the switch completes.
+/// Switches Spaces through SkyLight, or through Mission Control's AX controls
+/// when the current macOS build rejects the direct bridge. With the direct
+/// path, WindowServer makes the new Space current at once; the Dock is not
+/// involved. With an `animationDuration`, the switcher draws its own slide.
 public final class SpaceSwitcher {
     /// The bridged operations are asynchronous, so WindowServer can still report
     /// the old Space right after a switch. For this long after a switch, the
@@ -35,7 +35,18 @@ public final class SpaceSwitcher {
     private let now: () -> Date
     private let animator: SlideAnimator
     private var pending: (display: String, space: UInt64, time: Date)?
+    private var missionControlPending: (display: String, space: UInt64)?
+    private var missionControlRequestID: UInt64 = 0
+    private let missionControlQueue = DispatchQueue(label: "io.alberti42.SpaceJumper.mission-control")
     private var history = SpaceHistory()
+
+    /// The GUI sets this to keep Mission Control AX work off its main thread.
+    /// Command-line calls stay synchronous so their result can be verified.
+    public var missionControlSwitchesAsynchronously = false
+    /// Called on the main queue after an asynchronous Mission Control switch.
+    public var onMissionControlSwitchCompleted: ((UInt64, String?) -> Void)?
+    /// The most recent synchronous or asynchronous switch failure, if any.
+    public private(set) var lastSpaceSwitchingError: String?
 
     /// `now` is the clock for the pending interval and `animator` runs slides;
     /// tests pass their own.
@@ -49,6 +60,14 @@ public final class SpaceSwitcher {
     /// A switcher that talks to WindowServer through SkyLight.
     public convenience init() throws {
         try self.init(server: SkyLightServer())
+    }
+
+    public var spaceSwitchingUnavailableReason: String? {
+        server.spaceSwitchingUnavailableReason
+    }
+
+    public var usesMissionControlFallback: Bool {
+        server.usesMissionControlFallback
     }
 
     public func displays() -> [DisplaySpaces] {
@@ -77,6 +96,9 @@ public final class SpaceSwitcher {
 
     /// The current Space of `display`, taking a switch still in progress into account.
     public func currentSpace(of display: DisplaySpaces) -> UInt64 {
+        if let missionControlPending, missionControlPending.display == display.identifier {
+            return missionControlPending.space
+        }
         if let pending, pending.display == display.identifier,
            now().timeIntervalSince(pending.time) < Self.pendingInterval {
             return pending.space
@@ -92,7 +114,7 @@ public final class SpaceSwitcher {
               let target = SpaceNavigator.neighbour(of: currentSpace(of: display), in: display.spaces,
                                                     direction: direction, wraps: wrapsAround)
         else { return nil }
-        switchTo(target, on: display, direction: direction)
+        guard switchTo(target, on: display, direction: direction) else { return nil }
         return target
     }
 
@@ -103,7 +125,7 @@ public final class SpaceSwitcher {
         guard let display = activeDisplay(),
               let target = SpaceNavigator.space(number, in: display.spaces, numbering: numbering)
         else { return nil }
-        switchTo(target, on: display)
+        guard switchTo(target, on: display) else { return nil }
         return target
     }
 
@@ -117,8 +139,9 @@ public final class SpaceSwitcher {
         guard let display = activeDisplay(), let target = history.previous(on: display.identifier),
               display.spaces.contains(where: { $0.id == target })
         else { return nil }
+        guard canSwitchSpaces() else { return nil }
         history.note(target, on: display.identifier, input: userInput(), leavingCounts: true)
-        switchTo(target, on: display)
+        guard switchTo(target, on: display) else { return nil }
         return target
     }
 
@@ -143,7 +166,7 @@ public final class SpaceSwitcher {
         guard let target = ActivationTarget.find(windows: server.windows(ofProcess: pid), displays: all,
                                                  currentSpaces: Set(all.map(currentSpace(of:))))
         else { return nil }
-        switchTo(target.space, on: target.display)
+        guard switchTo(target.space, on: target.display) else { return nil }
         return target.space
     }
 
@@ -151,18 +174,64 @@ public final class SpaceSwitcher {
     /// hidden, not only the current one, so a wrong idea of the current Space
     /// cannot leave two Spaces on screen.
     ///
-    /// With an `animationDuration` the new Space slides in from `direction`;
-    /// without one, from the side where it lies in Mission Control. It is made
-    /// current when the slide starts and the others are hidden when it ends:
-    /// a window that appears on the new Space during the slide is then on the
-    /// current Space, and the Dock does not start its own switch to it. A switch during a slide first
-    /// ends that slide at once.
-    public func switchTo(_ space: UInt64, on display: DisplaySpaces, direction: Direction? = nil) {
+    /// The direct SkyLight path can draw a slide using `animationDuration`;
+    /// the Mission Control fallback uses macOS's own animation. Returns false
+    /// when neither switching path can select the requested Space. On the
+    /// direct path, the new Space is made current when the slide starts and
+    /// the others are hidden when it ends; a switch during a slide first ends
+    /// that slide at once.
+    @discardableResult
+    public func switchTo(_ space: UInt64, on display: DisplaySpaces, direction: Direction? = nil) -> Bool {
         animator.finish()
+        lastSpaceSwitchingError = nil
         let current = currentSpace(of: display)
-        guard space != current else { return }
+        guard space != current else { return true }
+        guard canSwitchSpaces() else { return false }
         log.info("switch \(current, privacy: .public) -> \(space, privacy: .public) on \(display.identifier, privacy: .public)")
         let input = userInput()
+
+        if server.usesMissionControlFallback {
+            if missionControlSwitchesAsynchronously {
+                missionControlRequestID &+= 1
+                let requestID = missionControlRequestID
+                missionControlPending = (display.identifier, space)
+                missionControlQueue.async { [server, weak self] in
+                    let error = server.switchSpaceViaMissionControl(space, on: display)
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self else { return }
+                        if let error {
+                            self.lastSpaceSwitchingError = error
+                            log.error("Mission Control switch to Space \(space, privacy: .public) failed: \(error, privacy: .public)")
+                            if self.missionControlRequestID == requestID {
+                                self.missionControlPending = nil
+                                self.pending = nil
+                            }
+                        } else {
+                            self.lastSpaceSwitchingError = nil
+                            self.history.note(current, on: display.identifier, input: input)
+                            self.history.note(space, on: display.identifier, input: input)
+                            if self.missionControlRequestID == requestID {
+                                self.missionControlPending = nil
+                                self.pending = (display.identifier, space, self.now())
+                            }
+                        }
+                        self.onMissionControlSwitchCompleted?(space, error)
+                    }
+                }
+                return true
+            }
+
+            if let error = server.switchSpaceViaMissionControl(space, on: display) {
+                lastSpaceSwitchingError = error
+                log.error("Mission Control switch to Space \(space, privacy: .public) failed: \(error, privacy: .public)")
+                return false
+            }
+            history.note(current, on: display.identifier, input: input)
+            history.note(space, on: display.identifier, input: input)
+            pending = (display.identifier, space, now())
+            return true
+        }
+
         history.note(current, on: display.identifier, input: input)
         history.note(space, on: display.identifier, input: input)
         let others = display.spaces.map(\.id).filter { $0 != space }
@@ -171,12 +240,12 @@ public final class SpaceSwitcher {
             server.setCurrentSpace(space, display: display.identifier)
             server.hideSpaces(others)
             pending = (display.identifier, space, now())
-            return
+            return true
         }
 
         if transition == .crossFade {
             crossFade(to: space, on: display, hiding: others)
-            return
+            return true
         }
 
         let ids = display.spaces.map(\.id)
@@ -199,6 +268,14 @@ public final class SpaceSwitcher {
             server.setSpaceOffset(space, x: 0)
             if let self { self.pending = (display.identifier, space, self.now()) }
         })
+        return true
+    }
+
+    private func canSwitchSpaces() -> Bool {
+        guard let reason = server.spaceSwitchingUnavailableReason else { return true }
+        lastSpaceSwitchingError = reason
+        log.error("space switch unavailable: \(reason, privacy: .public)")
+        return false
     }
 
     /// The animated switch with `transition` `.crossFade`: the screen is

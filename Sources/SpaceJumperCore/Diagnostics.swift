@@ -46,6 +46,10 @@ public struct Diagnostics: Sendable {
     public var accessibilityGranted = false
     /// Nil when SkyLight loaded; otherwise why not.
     public var skyLightError: String?
+    /// Nil when SpaceJumper can switch; otherwise why not.
+    public var spaceSwitchingError: String?
+    /// Switching through Mission Control's AX controls on newer macOS builds.
+    public var usesMissionControlFallback = false
     public var swipeTapRunning = false
     public var displays: [DisplaySpaces] = []
     /// The identifier of the display with the active menu bar.
@@ -79,9 +83,10 @@ public struct Diagnostics: Sendable {
         System Integrity Protection : \(systemIntegrityProtection)
 
         ## Permissions and state
-        Accessibility (trackpad swipes) : \(accessibilityGranted ? "granted" : "NOT granted")
-        SkyLight                        : \(skyLightError.map { "NOT loaded: \($0)" } ?? "loaded")
-        Swipe event tap                 : \(swipeTapRunning ? "running" : "not running")
+        Accessibility (Space switching/swipes) : \(accessibilityGranted ? "granted" : "NOT granted")
+        SkyLight                               : \(skyLightError.map { "NOT loaded: \($0)" } ?? "loaded")
+        Space switching                        : \(spaceSwitchingError.map { "unavailable: \($0)" } ?? (usesMissionControlFallback ? "Mission Control AX fallback" : "available"))
+        Swipe event tap                        : \(swipeTapRunning ? "running" : "not running")
 
         ## Displays and Spaces
         # In Mission Control order; * marks the current Space. "active" is the

@@ -64,6 +64,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var opensAtLogin = LoginItem.isEnabled
     /// Swipes are switched on but the app lacks Accessibility permission.
     @Published private(set) var swipesNeedAccess = false
+    /// Mission Control is the active switching path, but its AX controls are unavailable without Accessibility access.
+    @Published private(set) var missionControlNeedsAccess = false
     /// The macOS settings the Settings window reports.
     @Published private(set) var macOSSettings = MacOSSettings()
 
@@ -205,6 +207,8 @@ final class AppModel: ObservableObject {
     }
 
     private let switcher: SpaceSwitcher?
+    var spaceSwitchingUnavailableReason: String? { switcher?.spaceSwitchingUnavailableReason ?? loadError }
+    var usesMissionControlFallback: Bool { switcher?.usesMissionControlFallback ?? false }
     private var menuBarRevealer: MenuBarRevealer?
     private let hotKeys = HotKeyCenter()
     private let prober = ShortcutProber()
@@ -287,6 +291,10 @@ final class AppModel: ObservableObject {
             switcher?.numbering = spaceNumbering
             switcher?.animationDuration = Double(animationMilliseconds) / 1000
             switcher?.userInput = { [inputTap] in inputTap.isRunning ? inputTap.clicksAndKeys : nil }
+            switcher?.missionControlSwitchesAsynchronously = true
+            switcher?.onMissionControlSwitchCompleted = { [weak self] _, _ in
+                MainActor.assumeIsolated { self?.refresh() }
+            }
         } catch {
             switcher = nil
             loadError = "\(error)"
@@ -331,6 +339,7 @@ final class AppModel: ObservableObject {
         ) { [weak self] notification in
             let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
             MainActor.assumeIsolated {
+                self?.refreshMissionControlAccess()
                 self?.applicationDidActivate(app)
                 self?.followMenuBarDisplay()
             }
@@ -358,6 +367,7 @@ final class AppModel: ObservableObject {
                     self.spaceChanges.resynchronize(current)
                     self.pointerFollower.spacesResynchronized(current)
                 }
+                self?.refreshMissionControlAccess()
                 self?.refreshClashes()
                 self?.refreshMacOSSettings()
                 self?.updateMenuBarRevealer()
@@ -434,13 +444,12 @@ final class AppModel: ObservableObject {
         inputTap.isRunning ? inputTap.inputCount : nil
     }
 
-    /// Runs the input tap while the ⌘Tab switch or the pointer setting is on,
-    /// or an app shortcut or the previous-Space shortcut exists, and
-    /// Accessibility access is granted; and the
-    /// pointer follower while its setting is on. Called again every 5 s until
-    /// access is granted.
+    /// Runs the input tap while a Space-dependent feature is on and
+    /// Accessibility access is granted; and the pointer follower while its
+    /// setting is on. Called again every 5 s until access is granted.
     private func updateInputTap() {
-        guard switchesOnActivation || pointerFollowsActivation || !appShortcuts.isEmpty
+        guard spaceSwitchingUnavailableReason == nil,
+              switchesOnActivation || pointerFollowsActivation || !appShortcuts.isEmpty
                 || previousSpaceShortcut != nil else {
             pointerFollower.stop()
             inputTap.stop()
@@ -726,6 +735,8 @@ final class AppModel: ObservableObject {
 
     /// What the menu shows to point to the Settings window, if anything.
     var attentionMessage: String? {
+        if spaceSwitchingUnavailableReason != nil { return "SpaceJumper cannot switch Spaces; native macOS controls pass through." }
+        if missionControlNeedsAccess { return "Mission Control switching needs Accessibility access; see Settings." }
         if swipesNeedAccess { return "Swipes need Accessibility access; see Settings." }
         if switchesOnActivation, inputNeedsAccess { return "⌘Tab needs Accessibility access; see Settings." }
         if forceTapNeedsAccess { return "A shortcut forced to take priority needs Accessibility access; see Settings." }
@@ -738,12 +749,14 @@ final class AppModel: ObservableObject {
 
     func requestAccessibilityPermission() {
         GestureTap.requestAccessibilityPermission()
+        refreshMissionControlAccess()
     }
 
     func openAccessibilitySettings() {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
             NSWorkspace.shared.open(url)
         }
+        refreshMissionControlAccess()
     }
 
     func setOpensAtLogin(_ enabled: Bool) {
@@ -933,17 +946,26 @@ final class AppModel: ObservableObject {
         var d = Diagnostics()
         d.accessibilityGranted = GestureTap.hasAccessibilityPermission
         d.skyLightError = loadError
+        d.spaceSwitchingError = switcher?.spaceSwitchingUnavailableReason ?? loadError
+        d.usesMissionControlFallback = switcher?.usesMissionControlFallback ?? false
         d.swipeTapRunning = gestureTap.isRunning
         d.displays = switcher?.displays() ?? []
         d.activeDisplay = switcher?.activeDisplay()?.identifier
         let duration = animationMilliseconds == 0 ? "off"
             : "\(animationMilliseconds) ms, \(macOSSettings.transition(followingReduceMotion: followsReduceMotion) == .crossFade ? "cross-fade (Reduce motion on)" : "slide")"
         d.settings = [
+            .init("Native Space input", usesMissionControlFallback
+                  ? "Mission Control AX fallback for hotkeys; native trackpad swipes left to macOS"
+                  : spaceSwitchingUnavailableReason == nil
+                    ? "SpaceJumper controls active"
+                    : "SpaceJumper interception disabled; native macOS input passes through"),
             .init("Modifier keys", KeyCombination.symbols(spaceModifiers)),
             .init("Move between Spaces", arrowKeysEnabled ? "on" : "off"),
             .init("Go to a Space by number", desktopKeysEnabled ? "on" : "off"),
             .init("Numbering", spaceNumbering.title),
-            .init("Trackpad swipes", swipesEnabled ? "on" : "off"),
+            .init("Trackpad swipes", usesMissionControlFallback
+                  ? "native macOS swipes; SpaceJumper swipe tap off"
+                  : swipesEnabled ? "on" : "off"),
             .init("Wrap around", wrapsAround ? "on" : "off"),
             .init("Go to the previous Space", previousSpaceShortcut.map { shortcut in
                 "\(shortcut.keys.name) (\(shortcut.registration == .tap ? "taken, forced to take priority" : shortcut.registration == .none ? "taken, not registered" : shortcut.probe.rawValue))"
@@ -978,8 +1000,8 @@ final class AppModel: ObservableObject {
             .init("Dock autohide-time-modifier", macOSSettings.dockAnimationModifier.map { "\($0)" } ?? "not set"),
             .init("Automatically hide the menu bar", macOSSettings.menuBarHiding.title),
         ]
-        d.shortcuts = enabledBindings.map(\.name)
-        d.clashes = clashes.map(\.description)
+        d.shortcuts = spaceSwitchingUnavailableReason == nil ? enabledBindings.map(\.name) : []
+        d.clashes = spaceSwitchingUnavailableReason == nil ? clashes.map(\.description) : []
         return d
     }
 
@@ -993,7 +1015,7 @@ final class AppModel: ObservableObject {
     /// permission. Without permission it shows macOS's Accessibility dialog
     /// once, then checks every 2 s until the user grants it.
     private func updateGestureTap() {
-        guard swipesEnabled, switcher != nil else {
+        guard swipesEnabled, switcher != nil, !usesMissionControlFallback, spaceSwitchingUnavailableReason == nil else {
             gestureTap.stop()
             stopWaitingForAccess()
             swipesNeedAccess = false
@@ -1028,7 +1050,17 @@ final class AppModel: ObservableObject {
     /// field records or a shortcut is checked.
     private func registerHotKeys() {
         hotKeys.unregisterAll()
-        guard switcher != nil, !isRecording, !prober.isProbing else { return }
+        let needsMissionControlAccess = usesMissionControlFallback && !GestureTap.hasAccessibilityPermission
+        if missionControlNeedsAccess != needsMissionControlAccess {
+            missionControlNeedsAccess = needsMissionControlAccess
+        }
+        guard switcher != nil, spaceSwitchingUnavailableReason == nil, !needsMissionControlAccess else {
+            forceTap.stop()
+            forceTapNeedsAccess = false
+            refreshClashes()
+            return
+        }
+        guard !isRecording, !prober.isProbing else { return }
         for binding in hotKeyBindings {
             // A refused registration is only logged: `RegisterEventHotKey` does
             // not refuse keys another app holds; `ShortcutProber` finds those.
@@ -1049,8 +1081,21 @@ final class AppModel: ObservableObject {
 
     /// Runs the force tap while a shortcut is to be taken from another app
     /// and Accessibility access is granted. Called again every 5 s.
+    private func refreshMissionControlAccess() {
+        let needsAccess = usesMissionControlFallback && spaceSwitchingUnavailableReason == nil
+            && !GestureTap.hasAccessibilityPermission
+        guard needsAccess != missionControlNeedsAccess else { return }
+        missionControlNeedsAccess = needsAccess
+        registerHotKeys()
+    }
+
     private func updateForceTap() {
-        guard switcher != nil, !isRecording, !prober.isProbing else { return }
+        guard switcher != nil, spaceSwitchingUnavailableReason == nil, !missionControlNeedsAccess else {
+            forceTap.stop()
+            forceTapNeedsAccess = false
+            return
+        }
+        guard !isRecording, !prober.isProbing else { return }
         let bindings = tappedBindings
         let running = forceTap.update(bindings)
         let needsAccess = !bindings.isEmpty && !running
@@ -1059,6 +1104,10 @@ final class AppModel: ObservableObject {
 
     private func perform(_ binding: HotKeyBinding) {
         guard let switcher else { return }
+        guard !usesMissionControlFallback || GestureTap.hasAccessibilityPermission else {
+            refreshMissionControlAccess()
+            return
+        }
         switch binding.action {
         case .move(let direction): switcher.move(direction)
         case .desktop(let number): switcher.goToSpace(numbered: number)
@@ -1149,7 +1198,7 @@ final class AppModel: ObservableObject {
     }
 
     private func refreshClashes() {
-        let found = switcher?.clashes(with: enabledBindings) ?? []
+        let found = spaceSwitchingUnavailableReason == nil ? (switcher?.clashes(with: enabledBindings) ?? []) : []
         if found != clashes { clashes = found }
     }
 }

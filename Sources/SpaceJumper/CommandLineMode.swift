@@ -30,8 +30,10 @@ enum CommandLineMode {
             guard let display = switcher.displays().first(where: { $0.spaces.contains { $0.id == space } }) else {
                 fail("No display has Space \(space).")
             }
-            switcher.switchTo(space, on: display)
-            report(space, switcher)
+            guard switcher.switchTo(space, on: display) else {
+                fail(switcher.lastSpaceSwitchingError ?? switcher.spaceSwitchingUnavailableReason ?? "Could not request the Space switch.")
+            }
+            report(space, switcher, onDisplay: display.identifier)
         case .app(let pid):
             guard let target = switcher.followActivation(ofProcess: pid) else {
                 print("no switch: a window is on a current Space, or none is shown")
@@ -43,6 +45,9 @@ enum CommandLineMode {
     }
 
     private static func list(_ switcher: SpaceSwitcher) {
+        if switcher.usesMissionControlFallback {
+            print("switching: Mission Control AX fallback (native trackpad swipes remain with macOS)")
+        }
         let active = switcher.activeDisplay()?.identifier
         for display in switcher.displays() {
             print("display \(display.identifier)\(display.identifier == active ? " (active)" : "")")
@@ -59,11 +64,29 @@ enum CommandLineMode {
     }
 
     /// Waits for the asynchronous operations, then prints what WindowServer reports.
-    private static func report(_ target: UInt64?, _ switcher: SpaceSwitcher) {
-        guard let target else { fail("No Space in that direction or with that number.") }
-        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
-        let current = switcher.activeDisplay()?.current
-        print("switched to \(target); WindowServer reports \(current.map(String.init) ?? "nothing")")
+    private static func report(_ target: UInt64?, _ switcher: SpaceSwitcher, onDisplay displayIdentifier: String? = nil) {
+        guard let target else {
+            fail(switcher.lastSpaceSwitchingError ?? switcher.spaceSwitchingUnavailableReason ?? "No Space in that direction or with that number.")
+        }
+        guard let targetDisplay = displayIdentifier
+                ?? switcher.displays().first(where: { $0.spaces.contains { $0.id == target } })?.identifier else {
+            fail("Space switch failed: no display currently contains requested Space \(target).")
+        }
+
+        let deadline = Date().addingTimeInterval(3)
+        var current: UInt64?
+        repeat {
+            current = switcher.displays().first(where: { $0.identifier == targetDisplay })?.current
+            if current == target {
+                print("switched to \(target) on display \(targetDisplay); WindowServer reports \(current.map(String.init) ?? "nothing")")
+                return
+            }
+            let remaining = deadline.timeIntervalSinceNow
+            if remaining > 0 {
+                RunLoop.current.run(until: Date().addingTimeInterval(min(0.05, remaining)))
+            }
+        } while Date() < deadline
+        fail("Space switch failed: requested \(target) on display \(targetDisplay); WindowServer reports \(current.map(String.init) ?? "nothing").")
     }
 
     private static func fail(_ message: String) -> Never {

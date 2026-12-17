@@ -9,12 +9,15 @@ private final class FakeServer: SpaceServer {
         case setCurrent(UInt64, display: String)
         case hide([UInt64])
         case offset(UInt64, x: Double)
+        case missionControl(UInt64, display: String)
         case freeze
         case dissolve(Int32, duration: Double)
     }
 
     var displays: [[String: Any]]
     var activeDisplay: String?
+    var usesMissionControlFallback = false
+    var missionControlError: String?
     /// The display under the pointer; nil as if it had none.
     var pointer: String?
     var shortcuts: [SystemShortcut] = []
@@ -32,6 +35,10 @@ private final class FakeServer: SpaceServer {
 
     func managedDisplaySpaces() -> [[String: Any]] { displays }
     func activeMenuBarDisplay() -> String? { activeDisplay }
+    func switchSpaceViaMissionControl(_ space: UInt64, on display: DisplaySpaces) -> String? {
+        calls.append(.missionControl(space, display: display.identifier))
+        return missionControlError
+    }
     func pointerDisplay() -> String? { pointer }
     func showSpaces(_ spaces: [UInt64]) { calls.append(.show(spaces)) }
     func setCurrentSpace(_ space: UInt64, display: String) { calls.append(.setCurrent(space, display: display)) }
@@ -525,5 +532,40 @@ private func makeAnimatedSwitcher(current: UInt64 = 1) -> (SpaceSwitcher, FakeSe
         server.pointer = "B"
         #expect(switcher.goToPreviousSpace() == 7)
         #expect(server.calls.first == .show([7]))
+    }
+}
+
+@Suite struct MissionControlFallbackTests {
+    @Test func repeatedLeftAndRightMovesUseMissionControlOnly() {
+        let (switcher, server, _) = makeSwitcher()
+        server.usesMissionControlFallback = true
+
+        #expect(switcher.move(.right) == 475)
+        #expect(switcher.move(.right) == 600)
+        #expect(switcher.move(.left) == 475)
+        #expect(server.calls == [
+            .missionControl(475, display: "A"),
+            .missionControl(600, display: "A"),
+            .missionControl(475, display: "A"),
+        ])
+    }
+
+    @Test func numberedDesktopSwitchUsesMissionControl() {
+        let (switcher, server, _) = makeSwitcher()
+        server.usesMissionControlFallback = true
+        switcher.numbering = .desktopsOnly
+
+        #expect(switcher.goToSpace(numbered: 3) == 610)
+        #expect(server.calls == [.missionControl(610, display: "A")])
+    }
+
+    @Test func failedMissionControlSwitchIsReportedWithoutUsingSkyLightOperations() {
+        let (switcher, server, _) = makeSwitcher()
+        server.usesMissionControlFallback = true
+        server.missionControlError = "Mission Control could not select the Space."
+
+        #expect(switcher.goToSpace(numbered: 2) == nil)
+        #expect(switcher.lastSpaceSwitchingError == server.missionControlError)
+        #expect(server.calls == [.missionControl(475, display: "A")])
     }
 }

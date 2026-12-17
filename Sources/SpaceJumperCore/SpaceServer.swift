@@ -5,6 +5,13 @@ import SkyLightBridge
 /// What `SpaceSwitcher` needs from WindowServer. `SkyLightServer` is the real
 /// one; tests pass a fake that records the calls.
 public protocol SpaceServer: AnyObject {
+    /// Why Space switches are unavailable, if the implementation can detect it.
+    var spaceSwitchingUnavailableReason: String? { get }
+    /// Whether switches must go through Mission Control's accessibility tree.
+    var usesMissionControlFallback: Bool { get }
+    /// Switches synchronously through Mission Control; nil means WindowServer
+    /// confirmed the target and Mission Control closed.
+    func switchSpaceViaMissionControl(_ space: UInt64, on display: DisplaySpaces) -> String?
     /// The raw result of `SLSCopyManagedDisplaySpaces`.
     func managedDisplaySpaces() -> [[String: Any]]
     /// The identifier of the display with the active menu bar.
@@ -39,14 +46,42 @@ public struct SkyLightUnavailable: Error, CustomStringConvertible {
     public let description: String
 }
 
-/// `SpaceServer` through SkyLight: bridged window-management operations for
-/// the switch, plain SkyLight functions for the queries.
+public extension SpaceServer {
+    /// Fake and older implementations that cannot probe the WindowServer bridge
+    /// remain available unless they provide a reason otherwise.
+    var spaceSwitchingUnavailableReason: String? { nil }
+    var usesMissionControlFallback: Bool { false }
+    func switchSpaceViaMissionControl(_ space: UInt64, on display: DisplaySpaces) -> String? {
+        "Mission Control switching is unavailable."
+    }
+}
+
+/// `SpaceServer` through SkyLight: direct bridged operations where supported,
+/// and Mission Control AX switching when macOS rejects the bridge.
 public final class SkyLightServer: SpaceServer {
+    public let spaceSwitchingUnavailableReason: String?
+    public let usesMissionControlFallback: Bool
+    private let missionControlSwitcher = MissionControlSpaceSwitcher()
+
     public init() throws {
         var error: NSString?
         guard SLBLoad(&error) else {
             throw SkyLightUnavailable(description: (error as String?) ?? "SkyLight could not be loaded.")
         }
+        let version = ProcessInfo.processInfo.operatingSystemVersion
+        let needsBridgeProbe = version.majorVersion > 27 || (version.majorVersion == 27 && version.minorVersion >= 3)
+        if needsBridgeProbe && !SLBCanSwitchSpaces() {
+            self.usesMissionControlFallback = true
+            self.spaceSwitchingUnavailableReason = nil
+        } else {
+            self.usesMissionControlFallback = false
+            self.spaceSwitchingUnavailableReason = nil
+        }
+    }
+
+    public func switchSpaceViaMissionControl(_ space: UInt64, on display: DisplaySpaces) -> String? {
+        guard usesMissionControlFallback else { return "The Mission Control fallback is not active on this macOS build." }
+        return missionControlSwitcher.switchTo(space, on: display)
     }
 
     public func managedDisplaySpaces() -> [[String: Any]] {

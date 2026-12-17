@@ -28,7 +28,16 @@ private struct SpacesPane: View {
 
     var body: some View {
         Form {
+            if model.spaceSwitchingUnavailableReason != nil {
+                Section {
+                    Label("SpaceJumper cannot switch Spaces on this macOS build. Native swipes and system shortcuts are left to macOS.", systemImage: "exclamationmark.triangle")
+                }
+            }
             Section {
+                if model.usesMissionControlFallback {
+                    Label("Mission Control uses its own animation; these transition settings apply only to the direct SkyLight path.", systemImage: "info.circle")
+                        .foregroundStyle(.secondary)
+                }
                 LabeledContent {
                     HStack {
                         // No `step`: it draws a tick per step. The value is rounded
@@ -44,7 +53,9 @@ private struct SpacesPane: View {
                     }
                 } label: {
                     Text("Duration")
-                    Text("How long a switch takes, for the shortcuts, swipes and ⌘Tab. Off switches at once.")
+                    Text(model.usesMissionControlFallback
+                         ? "Not used by Mission Control fallback switches."
+                         : "How long a switch takes, for the shortcuts, swipes and ⌘Tab. Off switches at once.")
                 }
                 Toggle(isOn: $model.wrapsAround) {
                     Text("Wrap around from the last Space to the first")
@@ -141,10 +152,25 @@ private struct SpacesPane: View {
             }
 
             Section {
+                if model.usesMissionControlFallback {
+                    Label("This macOS build switches SpaceJumper hotkeys through Mission Control. Trackpad swipes are left native to macOS.", systemImage: "info.circle")
+                        .foregroundStyle(.secondary)
+                    if model.missionControlNeedsAccess {
+                        Label("SpaceJumper needs Accessibility access to switch Spaces through Mission Control. Its Space-switching shortcuts are paused until access is granted.", systemImage: "exclamationmark.triangle")
+                        HStack {
+                            Button("Open Accessibility Settings…") { model.openAccessibilitySettings() }
+                            Button("Ask Again") { model.requestAccessibilityPermission() }
+                        }
+                    }
+                } else if model.spaceSwitchingUnavailableReason != nil {
+                    Label("SpaceJumper is leaving trackpad swipes to macOS.", systemImage: "info.circle")
+                        .foregroundStyle(.secondary)
+                }
                 Toggle(isOn: $model.swipesEnabled) {
                     Text("Switch instantly on trackpad swipes")
                     Text("Swiping left or right between Spaces")
                 }
+                .disabled(model.usesMissionControlFallback)
                 LabeledContent {
                     HStack {
                         if let setting = model.macOSSettings.swipeSetting {
@@ -171,7 +197,9 @@ private struct SpacesPane: View {
             } header: {
                 Text("Trackpad")
             } footer: {
-                Text("Turn it off to keep macOS's swipe with its animation; SpaceJumper then needs no Accessibility access.")
+                Text(model.usesMissionControlFallback
+                     ? "Mission Control's AX controls are used only for explicit SpaceJumper shortcuts. Native trackpad swipes remain unchanged; AX switching may be unavailable if Accessibility access is missing or Mission Control's controls change."
+                     : "Turn it off to keep macOS's swipe with its animation; SpaceJumper then needs no Accessibility access.")
                     .foregroundStyle(.secondary)
                     .formFooter()
             }

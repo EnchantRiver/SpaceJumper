@@ -366,7 +366,43 @@ which apps and the Dock talk to WindowServer.
 The plain SkyLight functions are not enough. Called from an app other than the
 Dock, `SLSManagedDisplaySetCurrentSpace` changes the Space, but
 `SLSShowSpaces` and `SLSHideSpaces` are refused, so the windows of both Spaces
-stay on screen. The bridged operations are accepted.
+stay on screen. The bridged operations are accepted on supported macOS builds.
+Some newer builds may reject them even though the asynchronous submit call
+returns success. SpaceJumper checks this with a synchronous, read-only bridge
+operation on macOS 27.3 and later. If WindowServer rejects that probe,
+SpaceJumper's Space-switch actions (including keyboard shortcuts and
+command-line switches) use Mission Control's accessibility tree instead: the
+app opens Mission Control, presses the target Space button, then checks the
+current Space reported by WindowServer for the selected display. The GUI
+runs this work in the background so an AX timeout cannot stall the menu bar.
+The CLI waits synchronously, polls the requested display for up to three
+seconds for WindowServer to confirm the switch, and reports failures. Copy
+Diagnostics… and `--list` identify this fallback.
+
+The fallback depends on Accessibility access and on the `WindowManager`
+accessibility elements that macOS currently exposes (`mc.spaces.list`); either
+may change in a future macOS release. SpaceJumper does not change privacy
+settings or request access automatically. Without access, its Space-switching
+hotkeys are left unregistered so they do not consume keys they cannot handle;
+the menu and Settings point to the existing Accessibility controls. If Mission
+Control cannot expose an unambiguous target, or WindowServer does not confirm
+it, the switch fails instead of claiming success. SpaceJumper reads the
+selected display's current Space from its entry in WindowServer's managed
+display-spaces list, not from a global active-Space ID: the pointer display may
+differ from the keyboard-active display. On multi-display setups, SpaceJumper
+identifies that display's AX list by its display ID or by a frame contained
+unambiguously within that display. It never infers the target display from
+list/button counts; if identity or geometry is ambiguous, switching and cleanup
+fail closed. The fallback uses macOS's Mission Control animation, so
+SpaceJumper's custom slide/fade duration does not apply. On these builds
+SpaceJumper leaves
+the swipe event tap off, and macOS receives real trackpad swipes and its own
+Mission Control shortcuts unchanged. The fallback does not synthesize
+keyboard events; unrelated keyboard combinations remain untouched. Native
+swipe behavior still depends on the user's Trackpad settings. Other macOS
+builds keep the existing direct SkyLight path. Synthetic Dock-swipe events are
+not used: the old field-based recipe no longer works on macOS 27, and newer
+recipes depend on undocumented HID-event attachment behavior.
 
 With a transition duration set, SpaceJumper slides the Spaces with the
 operations the Dock uses, and sets the duration itself: it shows the new

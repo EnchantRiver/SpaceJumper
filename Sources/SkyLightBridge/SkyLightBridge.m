@@ -7,6 +7,7 @@
 #import <mach-o/loader.h>
 #import <mach-o/nlist.h>
 #import <objc/message.h>
+#import <objc/runtime.h>
 #import <string.h>
 
 static NSString *const kSkyLightPath = @"/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight";
@@ -168,6 +169,51 @@ NSString *SLBPointerDisplay(void)
 uint64_t SLBActiveSpace(void)
 {
     return sGetActiveSpace(sMainConnectionID());
+}
+
+static BOOL HasObjectReturnAndArgumentCount(Method method, unsigned int count)
+{
+    if (!method || method_getNumberOfArguments(method) != count) return NO;
+    char returnType[32] = {0};
+    method_getReturnType(method, returnType, sizeof(returnType));
+    return returnType[0] == '@';
+}
+
+/// Whether this process can use the bridged window-management path. A
+/// successful, synchronous, read-only operation is the only reliable way to
+/// distinguish a handed-off request from a bridge that WindowServer rejects.
+/// If the probe ABI is absent/unknown, preserve the old behavior for older OSes.
+BOOL SLBCanSwitchSpaces(void)
+{
+    Class cls = NSClassFromString(@"SLSBridgedSpaceCopyValuesOperation");
+    if (!cls) return YES;
+
+    SEL initSelector = sel_registerName("initWithSpaceID:");
+    SEL performSelector = sel_registerName("performWithWMBridgeDelegate");
+    Method initMethod = class_getInstanceMethod(cls, initSelector);
+    Method performMethod = class_getInstanceMethod(cls, performSelector);
+    if (!HasObjectReturnAndArgumentCount(initMethod, 3) || !HasObjectReturnAndArgumentCount(performMethod, 2)) return YES;
+    char spaceIDType[32] = {0};
+    method_getArgumentType(initMethod, 2, spaceIDType, sizeof(spaceIDType));
+    if (strcmp(spaceIDType, @encode(uint64_t)) != 0) return YES;
+
+    uint64_t space = sGetActiveSpace(sMainConnectionID());
+    if (space == 0) return YES;
+
+    @try {
+        id operation = ((id (*)(id, SEL, uint64_t))objc_msgSend)([cls alloc], initSelector, space);
+        if (!operation) return YES;
+        id result = ((id (*)(id, SEL))objc_msgSend)(operation, performSelector);
+        if (!result) return NO;
+        SEL dictionarySelector = sel_registerName("propertyListDictionary");
+        Method dictionaryMethod = class_getInstanceMethod([result class], dictionarySelector);
+        if (!HasObjectReturnAndArgumentCount(dictionaryMethod, 2)) return YES;
+        id dictionary = ((id (*)(id, SEL))objc_msgSend)(result, dictionarySelector);
+        return dictionary != nil;
+    } @catch (NSException *exception) {
+        (void)exception;
+        return YES;
+    }
 }
 
 // Mask 7 returns the Spaces of a window wherever they are; 5 returns only the

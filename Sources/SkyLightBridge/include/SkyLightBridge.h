@@ -20,6 +20,11 @@ NSString *_Nullable SLBPointerDisplay(void);
 /// The current Space of the active display, as WindowServer reports it.
 uint64_t SLBActiveSpace(void);
 
+/// Whether a synchronous, read-only bridged Space operation succeeds. Returns
+/// NO when WindowServer rejects the bridge; YES when it succeeds or the probe
+/// is unavailable, so older macOS versions retain their existing behavior.
+BOOL SLBCanSwitchSpaces(void);
+
 /// The Spaces of a window (`SLSCopySpacesForWindows`), on any display. A
 /// window keeps its Space while minimized, while its app is hidden, and while
 /// its app keeps it ordered out; some ordered-out windows have none.

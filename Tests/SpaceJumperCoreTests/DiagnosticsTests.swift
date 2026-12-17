@@ -31,8 +31,9 @@ import Testing
 
     @Test func reportsStateAndShortcuts() {
         let report = sample().report()
-        #expect(report.contains("Accessibility (trackpad swipes) : granted\n"))
-        #expect(report.contains("SkyLight                        : loaded\n"))
+        #expect(report.contains("Accessibility (Space switching/swipes) : granted\n"))
+        #expect(report.components(separatedBy: "\n").contains { $0.hasPrefix("SkyLight ") && $0.hasSuffix(": loaded") })
+        #expect(report.components(separatedBy: "\n").contains { $0.hasPrefix("Space switching ") && $0.hasSuffix(": available") })
         #expect(report.contains("Registered       : ⌃←  ⌃→\n"))
         #expect(report.contains("Clash with macOS : none\n"))
         #expect(report.contains("08:00:00.000 switch 1 -> 5\n"))
@@ -41,7 +42,9 @@ import Testing
     @Test func reportsAMissingSkyLight() {
         var d = sample()
         d.skyLightError = "Cannot load SkyLight.framework."
-        #expect(d.report().contains("SkyLight                        : NOT loaded: Cannot load SkyLight.framework.\n"))
+        #expect(d.report().components(separatedBy: "\n").contains {
+            $0.hasPrefix("SkyLight ") && $0.hasSuffix(": NOT loaded: Cannot load SkyLight.framework.")
+        })
     }
 
     @Test func listsEventTapsInOrder() {

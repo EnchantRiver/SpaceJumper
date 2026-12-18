@@ -40,11 +40,28 @@ final class GestureTap {
 
     var isRunning: Bool { tap != nil }
 
-    static var hasAccessibilityPermission: Bool { AXIsProcessTrusted() }
+    private static let targetBundleIdentifierOption = MissionControlSpaceSwitcher.axStringConstant("kAXTrustedCheckOptionTargetBundleIdentifier")
+    private static let targetAllApplications = MissionControlSpaceSwitcher.axStringConstant("kAXTrustedCheckTargetAllApplications")
+
+    static var hasAccessibilityPermission: Bool {
+        if let targetOption = targetBundleIdentifierOption,
+           let allApps = targetAllApplications {
+            return AXIsProcessTrustedWithOptions([targetOption as String: allApps] as CFDictionary)
+        }
+        return AXIsProcessTrusted()
+    }
 
     /// Shows macOS's dialog that leads to Accessibility settings.
     static func requestAccessibilityPermission() {
         let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        if let targetOption = targetBundleIdentifierOption,
+           let allApps = targetAllApplications {
+            _ = AXIsProcessTrustedWithOptions([
+                prompt: true,
+                targetOption as String: allApps
+            ] as CFDictionary)
+            return
+        }
         _ = AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
     }
 

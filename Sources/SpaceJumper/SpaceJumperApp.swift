@@ -53,14 +53,34 @@ private struct MenuContent: View {
     @ObservedObject var model: AppModel
     @Environment(\.openSettings) private var openSettings
 
+    /// A state where `AppModel.attentionMessage` points at missing
+    /// Accessibility access. The menu offers one short action for all of
+    /// them instead of the model's sentence, which wraps to several lines
+    /// in the narrow menu.
+    private var accessMissing: Bool {
+        model.missionControlNeedsAccess
+            || model.swipesNeedAccess
+            || model.forceTapNeedsAccess
+            || (model.switchesOnActivation && model.inputNeedsAccess)
+    }
+
     var body: some View {
         if let loadError = model.loadError {
             Text("Cannot switch Spaces: \(loadError)")
+                .menuText(lines: 2)
         } else {
             Text(model.statusLine)
+                .menuText(lines: 1)
         }
-        if let message = model.attentionMessage {
+        // Checked in the model's order: without a working switch path its
+        // own sentence is the one to show, whatever else is missing.
+        if accessMissing, model.spaceSwitchingUnavailableReason == nil {
+            // One row in place of the model's long permission message; it
+            // opens the pane where the access is granted.
+            Button("Review Space Access…") { model.openAccessibilitySettings() }
+        } else if let message = model.attentionMessage {
             Text(message)
+                .menuText(lines: 2)
         }
         Divider()
 
@@ -78,6 +98,17 @@ private struct MenuContent: View {
 
         Button("Quit SpaceJumper Local") { NSApp.terminate(nil) }
             .keyboardShortcut("q")
+    }
+}
+
+private extension View {
+    /// A status or warning line of the menu: at most `lines` of text inside
+    /// the menu's own width, so a long message cannot stretch the native
+    /// menu past about 260–300 pt.
+    func menuText(lines: Int) -> some View {
+        lineLimit(lines)
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: 280, alignment: .leading)
     }
 }
 

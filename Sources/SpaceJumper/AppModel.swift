@@ -463,7 +463,7 @@ final class AppModel: ObservableObject {
             inputNeedsAccess = false
             return
         }
-        inputNeedsAccess = !(AXIsProcessTrusted() && inputTap.start())
+        inputNeedsAccess = !(GestureTap.hasAccessibilityPermission && inputTap.start())
         if pointerFollowsActivation, !inputNeedsAccess {
             pointerFollower.start()
         } else {
@@ -564,7 +564,7 @@ final class AppModel: ObservableObject {
         isRecording = true
         hotKeys.unregisterAll()
         forceTap.update([])
-        if AXIsProcessTrusted() {
+        if GestureTap.hasAccessibilityPermission {
             symbolicHotKeyMode = PushSymbolicHotKeyMode(OptionBits(kHIHotKeyModeAllDisabled))
         }
     }
@@ -761,7 +761,11 @@ final class AppModel: ObservableObject {
     /// Called only by an explicit Settings action; startup and preference
     /// refreshes never show the system's Accessibility prompt.
     func requestAccessibilityPermission() {
-        GestureTap.requestAccessibilityPermission()
+        if usesMissionControlFallback {
+            MissionControlSpaceSwitcher.requestAccessibilityPermission()
+        } else {
+            GestureTap.requestAccessibilityPermission()
+        }
         refreshMissionControlAccess()
         updateGestureTap()
         updateInputTap()
@@ -983,7 +987,7 @@ final class AppModel: ObservableObject {
             .init("Numbering", spaceNumbering.title),
             .init("Trackpad swipes", usesMissionControlFallback
                   ? wrapsAround
-                    ? "native except wrap edges; wrap tap \(gestureTap.isRunning ? "on" : "off")"
+                    ? "native except wrap edges; wrap tap \(gestureTap.isRunning ? "on" : swipesNeedAccess ? "off (needs Accessibility)" : "off")"
                     : "native macOS; no wrap tap"
                   : swipesEnabled ? "on" : "off"),
             .init("Wrap around", wrapsAround ? "on" : "off"),
@@ -1046,16 +1050,24 @@ final class AppModel: ObservableObject {
             swipesNeedAccess = false
             return
         }
-        if GestureTap.hasAccessibilityPermission,
+        // On Mission Control fallback, try regular public CGEvent.tapCreate once
+        // WindowManager is authorized rather than pre-requiring all-app access;
+        // if the OS refuses the tap, surface it as unavailable without broad prompts.
+        let canAttemptTap = usesMissionControlFallback
+            ? MissionControlSpaceSwitcher.hasAccessibilityPermission
+            : GestureTap.hasAccessibilityPermission
+        if canAttemptTap,
            gestureTap.start(preservingNativeSwipes: wrapOnlySwipes) {
             stopWaitingForAccess()
             swipesNeedAccess = false
             return
         }
         gestureTap.stop()
-        // Mission Control switching already reports its Accessibility
-        // requirement separately; without it, native swipes stay untouched.
-        if usesMissionControlFallback {
+        // When Mission Control switching itself is still waiting on AX access,
+        // it already reports the Accessibility requirement; once WindowManager
+        // access is granted (e.g. scoped per-app), a failed wrap tap needs its
+        // own Accessibility warning and retry timer.
+        if usesMissionControlFallback, !MissionControlSpaceSwitcher.hasAccessibilityPermission {
             stopWaitingForAccess()
             swipesNeedAccess = false
             return
@@ -1079,7 +1091,7 @@ final class AppModel: ObservableObject {
     /// field records or a shortcut is checked.
     private func registerHotKeys() {
         hotKeys.unregisterAll()
-        let needsMissionControlAccess = usesMissionControlFallback && !GestureTap.hasAccessibilityPermission
+        let needsMissionControlAccess = usesMissionControlFallback && !MissionControlSpaceSwitcher.hasAccessibilityPermission
         if missionControlNeedsAccess != needsMissionControlAccess {
             missionControlNeedsAccess = needsMissionControlAccess
         }
@@ -1112,7 +1124,7 @@ final class AppModel: ObservableObject {
     /// and Accessibility access is granted. Called again every 5 s.
     private func refreshMissionControlAccess() {
         let needsAccess = usesMissionControlFallback && spaceSwitchingUnavailableReason == nil
-            && !GestureTap.hasAccessibilityPermission
+            && !MissionControlSpaceSwitcher.hasAccessibilityPermission
         guard needsAccess != missionControlNeedsAccess else { return }
         missionControlNeedsAccess = needsAccess
         registerHotKeys()
@@ -1134,7 +1146,7 @@ final class AppModel: ObservableObject {
 
     private func perform(_ binding: HotKeyBinding) {
         guard let switcher else { return }
-        guard !usesMissionControlFallback || GestureTap.hasAccessibilityPermission else {
+        guard !usesMissionControlFallback || MissionControlSpaceSwitcher.hasAccessibilityPermission else {
             refreshMissionControlAccess()
             return
         }

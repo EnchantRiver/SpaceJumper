@@ -207,13 +207,27 @@ To report a security problem privately, see [SECURITY.md](SECURITY.md).
 - The keyboard shortcuts normally need no permission: they are registered
   with `RegisterEventHotKey`, which does not require Accessibility access.
   When SpaceJumper uses the Mission Control fallback, switching with those
-  shortcuts needs Accessibility access to select a Space in Mission Control.
-- Instant trackpad swipes need Accessibility access. On the direct switching
+  shortcuts needs Accessibility access to `WindowManager`
+  (`com.apple.WindowManager`) to select a Space in Mission Control. On macOS
+  27.3 and later, SpaceJumper checks specifically for `WindowManager` access
+  (a per-app grant for an unrelated app is not treated as sufficient, and
+  **Ask Again** requests `WindowManager` access when Mission Control switching
+  needs it).
+- Instant trackpad swipes need full Accessibility access (System & App
+  Protection Override on macOS 27.3 and later). On the direct switching
   path, SpaceJumper reads the swipe events before the Dock, drops them and
   switches instead. On the Mission Control fallback, ordinary swipes remain
   native; when Wrap around is on, SpaceJumper watches only to intercept a swipe
-  at an end Space and select the other end through Mission Control. That
-  fallback edge handling also needs Accessibility access. Settings shows whether it has
+  at an end Space and select the other end through Mission Control. Once
+  `WindowManager` access is granted, SpaceJumper attempts to start that
+  edge-swipe event tap (`CGEvent.tapCreate`) directly without pre-requiring
+  all-application access or showing a broad prompt. If macOS refuses the event
+  tap under a scoped `WindowManager`-only grant, Settings reports that
+  wrap-around swipe access is unavailable and **Ask Again** on the Mission
+  Control fallback path continues to request only `WindowManager` access
+  (enabling wrap-around edge swipes when the OS requires System & App
+  Protection Override must be done manually in System Settings → Privacy &
+  Security → Accessibility). Settings shows whether it has
   access; the app does not request it automatically at startup. Without access, swipes stay native. SpaceJumper only
   looks at the trackpad's Dock swipe events and, before macOS 27.2.1, when a
   swipe begins, at the Dock's accessibility elements to tell whether App
@@ -375,12 +389,24 @@ The CLI waits synchronously, polls the requested display for up to three
 seconds for WindowServer to confirm the switch, and reports failures. Copy
 Diagnostics… and `--list` identify this fallback.
 
-The fallback depends on Accessibility access and on the `WindowManager`
+The fallback depends on Accessibility access to `WindowManager`
+(`com.apple.WindowManager`) and on the `WindowManager`
 accessibility elements that macOS currently exposes (`mc.spaces.list`); either
-may change in a future macOS release. SpaceJumper does not change privacy
-settings or request access automatically. Without access, its Space-switching
-hotkeys are left unregistered so they do not consume keys they cannot handle;
-the menu and Settings point to the existing Accessibility controls. If Mission
+may change in a future macOS release. On macOS 27.3 and later, SpaceJumper
+dynamically looks up `kAXTrustedCheckOptionTargetBundleIdentifier` for
+`com.apple.WindowManager` for Mission Control switching and
+`kAXTrustedCheckTargetAllApplications` (System & App Protection Override) for
+direct-path event-tap checks (preserving `AXIsProcessTrusted()` on earlier
+macOS releases and compiling on older SDKs). On the Mission Control fallback
+path, **Ask Again** requests only `com.apple.WindowManager` access and never
+escalates to an all-applications prompt; wrap-around edge swipes attempt
+`CGEvent.tapCreate` once `WindowManager` is authorized and surface as
+unavailable in Settings if the OS refuses the tap. SpaceJumper does not change
+privacy settings or request access automatically. Without access, its
+Space-switching hotkeys are left unregistered so they do not consume keys they
+cannot handle; the menu and Settings point to the existing Accessibility
+controls (`Privacy_Accessibility` in System Settings, or **Ask Again** for
+explicit `WindowManager` prompts). If Mission
 Control cannot expose an unambiguous target, or WindowServer does not confirm
 it, the switch fails instead of claiming success. SpaceJumper reads the
 selected display's current Space from its entry in WindowServer's managed

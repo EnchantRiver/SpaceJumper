@@ -25,6 +25,14 @@ private struct SpacesPane: View {
 
     private var prefix: String { KeyCombination.symbols(model.spaceModifiers) }
 
+    /// What macOS calls the pane `openAccessibilitySettings()` opens: on
+    /// 27.3 and later it hosts the System & App Protection Override the
+    /// fallback instructions name.
+    private var fallbackAccessTitle: String {
+        if #available(macOS 27.3, *) { return "Open System & App Protection…" }
+        return "Open Accessibility Settings…"
+    }
+
     var body: some View {
         Form {
             if model.spaceSwitchingUnavailableReason != nil {
@@ -155,8 +163,17 @@ private struct SpacesPane: View {
                         .foregroundStyle(.secondary)
                     if model.missionControlNeedsAccess {
                         Label("SpaceJumper needs Accessibility access to switch Spaces through Mission Control. Its Space-switching shortcuts are paused until access is granted.", systemImage: "exclamationmark.triangle")
+                        // Where to grant it, naming only the entries
+                        // SpaceJumper reads; no broader access is asked for.
+                        if #available(macOS 27.3, *) {
+                            Text("System Settings → Privacy & Security → System & App Protection Override: select SpaceJumper Local, then choose WindowManager if offered. Ask Again requests access to WindowManager for Mission Control.")
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Text("System Settings → Privacy & Security → Accessibility: allow SpaceJumper Local.")
+                                .foregroundStyle(.secondary)
+                        }
                         HStack {
-                            Button("Open Accessibility Settings…") { model.openAccessibilitySettings() }
+                            Button(fallbackAccessTitle) { model.openAccessibilitySettings() }
                             Button("Ask Again") { model.requestAccessibilityPermission() }
                         }
                     }

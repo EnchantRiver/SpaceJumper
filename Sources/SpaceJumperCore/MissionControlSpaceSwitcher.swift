@@ -14,12 +14,44 @@ public final class MissionControlSpaceSwitcher {
     private let missionControlTimeout: TimeInterval = 3
     private let switchTimeout: TimeInterval = 3
 
+    public static let windowManagerBundleIdentifier = "com.apple.WindowManager"
+
+    /// Looks up a public `CFString` constant by symbol name so builds against
+    /// older macOS SDKs (e.g. SDK 26) compile while still using macOS 27.3+
+    /// Accessibility options at runtime.
+    public static func axStringConstant(_ name: String) -> CFString? {
+        let rtldDefault = UnsafeMutableRawPointer(bitPattern: -2)
+        guard let symbol = dlsym(rtldDefault, name) else { return nil }
+        return symbol.assumingMemoryBound(to: CFString?.self).pointee
+    }
+
+    private static let targetBundleIdentifierOption = axStringConstant("kAXTrustedCheckOptionTargetBundleIdentifier")
+
+    public static var hasAccessibilityPermission: Bool {
+        if let targetOption = targetBundleIdentifierOption {
+            return AXIsProcessTrustedWithOptions([targetOption as String: windowManagerBundleIdentifier] as CFDictionary)
+        }
+        return AXIsProcessTrusted()
+    }
+
+    public static func requestAccessibilityPermission() {
+        let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        if let targetOption = targetBundleIdentifierOption {
+            _ = AXIsProcessTrustedWithOptions([
+                prompt: true,
+                targetOption as String: windowManagerBundleIdentifier
+            ] as CFDictionary)
+            return
+        }
+        _ = AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
+    }
+
     public init() {}
 
     /// Returns nil after WindowServer confirms the target and Mission Control
     /// has closed; otherwise returns a user-readable failure reason.
     public func switchTo(_ targetSpace: UInt64, on display: DisplaySpaces) -> String? {
-        guard AXIsProcessTrusted() else {
+        guard Self.hasAccessibilityPermission else {
             return "Mission Control switching needs Accessibility access; no Space was changed."
         }
         guard let currentDisplay = managedDisplay(identifier: display.identifier),

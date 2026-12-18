@@ -43,8 +43,6 @@ final class AppModel: ObservableObject {
         /// Not in Settings: `defaults write io.alberti42.SpaceJumper
         /// menuBarHideDelayMilliseconds -int N`. Read every 5 s.
         static let menuBarHideDelay = "menuBarHideDelayMilliseconds"
-        /// Set once SpaceJumper has shown macOS's Accessibility dialog by itself.
-        static let accessibilityRequested = "accessibilityRequested"
     }
 
     /// Menu-bar text: the Space's number, or "F" on a full-screen Space when
@@ -62,6 +60,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var clashes: [ShortcutClash] = []
     @Published private(set) var loadError: String?
     @Published private(set) var opensAtLogin = LoginItem.isEnabled
+    @Published private(set) var loginItemMessage: String? = LoginItem.isEnabled ? LoginItem.statusMessage : nil
     /// Swipes are switched on but the app lacks Accessibility permission.
     @Published private(set) var swipesNeedAccess = false
     /// Mission Control is the active switching path, but its AX controls are unavailable without Accessibility access.
@@ -375,6 +374,7 @@ final class AppModel: ObservableObject {
                     self.pointerFollower.spacesResynchronized(current)
                 }
                 self?.refreshMissionControlAccess()
+                self?.updateGestureTap()
                 self?.refreshClashes()
                 self?.refreshMacOSSettings()
                 self?.updateMenuBarRevealer()
@@ -743,7 +743,11 @@ final class AppModel: ObservableObject {
     /// What the menu shows to point to the Settings window, if anything.
     var attentionMessage: String? {
         if spaceSwitchingUnavailableReason != nil { return "SpaceJumper cannot switch Spaces; native macOS controls pass through." }
-        if missionControlNeedsAccess { return "Mission Control switching needs Accessibility access; see Settings." }
+        if missionControlNeedsAccess {
+            return wrapsAround
+                ? "Mission Control switching and wrap-around swipes need Accessibility access; see Settings."
+                : "Mission Control switching needs Accessibility access; see Settings."
+        }
         if swipesNeedAccess { return "Swipes need Accessibility access; see Settings." }
         if switchesOnActivation, inputNeedsAccess { return "⌘Tab needs Accessibility access; see Settings." }
         if forceTapNeedsAccess { return "A shortcut forced to take priority needs Accessibility access; see Settings." }
@@ -754,9 +758,13 @@ final class AppModel: ObservableObject {
         return nil
     }
 
+    /// Called only by an explicit Settings action; startup and preference
+    /// refreshes never show the system's Accessibility prompt.
     func requestAccessibilityPermission() {
         GestureTap.requestAccessibilityPermission()
         refreshMissionControlAccess()
+        updateGestureTap()
+        updateInputTap()
     }
 
     func openAccessibilitySettings() {
@@ -769,11 +777,14 @@ final class AppModel: ObservableObject {
     func setOpensAtLogin(_ enabled: Bool) {
         do {
             try LoginItem.setEnabled(enabled)
+            loginItemMessage = enabled
+                ? LoginItem.statusMessage
+                : "Open at Login is off; the per-user LaunchAgent was removed."
         } catch {
-            NSLog("SpaceJumper: could not change the login item: \(error.localizedDescription)")
+            loginItemMessage = "Could not \(enabled ? "enable" : "disable") Open at Login: \(error.localizedDescription)"
+            log.error("could not change the login item: \(error.localizedDescription, privacy: .public)")
         }
         opensAtLogin = LoginItem.isEnabled
-        if LoginItem.status == .requiresApproval { LoginItem.openSystemSettings() }
     }
 
     /// Reads the trackpad and Mission Control preferences again; System
@@ -1022,9 +1033,8 @@ final class AppModel: ObservableObject {
 
     /// Starts or stops the gesture tap to match the setting and permission.
     /// On the Mission Control fallback it watches only for edge-wrap swipes;
-    /// all other swipes pass through to the Dock unchanged. That path reports
-    /// missing permission with the Mission Control access status; the direct
-    /// path asks for permission once and retries.
+    /// all other swipes pass through to the Dock unchanged. Missing access is
+    /// reported in Settings and retried in the background, without prompting.
     private func updateGestureTap() {
         let wrapOnlySwipes = usesMissionControlFallback && wrapsAround
         let shouldIntercept = usesMissionControlFallback
@@ -1042,24 +1052,19 @@ final class AppModel: ObservableObject {
             swipesNeedAccess = false
             return
         }
+        gestureTap.stop()
         // Mission Control switching already reports its Accessibility
         // requirement separately; without it, native swipes stay untouched.
         if usesMissionControlFallback {
-            gestureTap.stop()
             stopWaitingForAccess()
             swipesNeedAccess = false
             return
         }
         swipesNeedAccess = true
-        if !UserDefaults.standard.bool(forKey: Key.accessibilityRequested) {
-            UserDefaults.standard.set(true, forKey: Key.accessibilityRequested)
-            GestureTap.requestAccessibilityPermission()
-        }
         if accessTimer == nil {
             accessTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    guard let self, GestureTap.hasAccessibilityPermission else { return }
-                    self.updateGestureTap()
+                    self?.updateGestureTap()
                 }
             }
         }

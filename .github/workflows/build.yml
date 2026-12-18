@@ -36,7 +36,8 @@ jobs:
         run: |
           APP=build/SpaceJumper.app
           test -x "$APP/Contents/MacOS/SpaceJumper"
-          test -x "$APP/Contents/Library/LoginItems/SpaceJumperLoginHelper.app/Contents/MacOS/SpaceJumperLoginHelper"
-          test -x "$APP/Contents/Frameworks/Sparkle.framework/Versions/B/Autoupdate"
+          test "$(plutil -extract CFBundleIdentifier raw "$APP/Contents/Info.plist")" = "io.enchantriver.SpaceJumperLocal"
+          test ! -e "$APP/Contents/Library/LoginItems/SpaceJumperLoginHelper.app"
+          test ! -e "$APP/Contents/Frameworks/Sparkle.framework"
           lipo -archs "$APP/Contents/MacOS/SpaceJumper" | grep -q arm64
           lipo -archs "$APP/Contents/MacOS/SpaceJumper" | grep -q x86_64

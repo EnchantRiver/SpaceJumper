@@ -14,21 +14,19 @@
 #   3. Ensures the tag does not already exist.
 #   4. Derives the next build number: CFBundleVersion of Resources/Info.plist plus 1.
 #   5. Sets CFBundleShortVersionString (X.Y.Z without the -beta.N suffix) and
-#      CFBundleVersion in Resources/Info.plist and Resources/LoginHelper-Info.plist.
+#      CFBundleVersion in Resources/Info.plist.
 #   6. For a release, moves the [Unreleased] entries of CHANGELOG.md under
 #      "## [X.Y.Z] - date" (bin/changelog.py). A pre-release leaves them under
 #      [Unreleased].
 #   7. Commits with "Version bump to vX.Y.Z (build N)".
 #   8. Creates a local git tag vX.Y.Z.
 #
-# Pushing the tag starts .github/workflows/draft-release.yml, which builds,
-# signs, notarizes and drafts the GitHub release. Push manually when ready:
-#   git push origin main --tags
+# The upstream release workflows are disabled for the local fork.
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-PLISTS=(Resources/Info.plist Resources/LoginHelper-Info.plist)
+PLISTS=(Resources/Info.plist)
 
 # ── Argument validation ────────────────────────────────────────────────────────
 

@@ -3,10 +3,6 @@ import SwiftUI
 struct SpaceJumperApp: App {
     @StateObject private var model = AppModel()
 
-    init() {
-        Updater.shared.start()
-    }
-
     var body: some Scene {
         MenuBarExtra {
             MenuContent(model: model)
@@ -76,27 +72,12 @@ private struct MenuContent: View {
             SettingsWindow.bringToFront()
         }
         .keyboardShortcut(",")
-        Button("About SpaceJumper") { AboutPanel.show() }
+        Button("About SpaceJumper Local") { AboutPanel.show() }
         Button("Copy Diagnostics…") { DiagnosticsCopier.run(model: model) }
-        UpdateItem(updater: Updater.shared)
         Divider()
 
-        Button("Quit SpaceJumper") { NSApp.terminate(nil) }
+        Button("Quit SpaceJumper Local") { NSApp.terminate(nil) }
             .keyboardShortcut("q")
-    }
-}
-
-/// Sparkle's menu item (`Updater`). An unbundled build has no updater.
-private struct UpdateItem: View {
-    var updater: Updater
-
-    var body: some View {
-        if updater.isAvailable {
-            Button(updater.pendingVersion.map { "Update to \($0)…" } ?? "Check for Updates…") {
-                updater.checkForUpdates()
-            }
-            .disabled(!updater.canCheckForUpdates)
-        }
     }
 }
 
@@ -135,7 +116,7 @@ enum SettingsWindow {
 
 /// macOS's standard About panel: name, version and build from Info.plist,
 /// the copyright line (`NSHumanReadableCopyright`), and a credit with the
-/// README's description and a link to the repository. Brought to the front
+/// README's description and a link to the original project. Brought to the front
 /// like the Settings window (`SettingsWindow`).
 @MainActor
 enum AboutPanel {
@@ -157,11 +138,13 @@ enum AboutPanel {
         let centered = NSMutableParagraphStyle()
         centered.alignment = .center
         let font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+        let description = "SpaceJumper Local is a local fork of SpaceJumper by Andrea Alberti. " +
+            "It switches between Spaces without the slide animation, or with a slide as long as you choose.\n\n"
         let text = NSMutableAttributedString(
-            string: "A menu-bar app for macOS that switches between Spaces without the slide animation, or with a slide as long as you choose.\n\n",
+            string: description,
             attributes: [.font: font, .foregroundColor: NSColor.labelColor, .paragraphStyle: centered])
         text.append(NSAttributedString(
-            string: "github.com/alberti42/SpaceJumper",
+            string: "Original project: github.com/alberti42/SpaceJumper",
             attributes: [.font: font, .link: repository, .paragraphStyle: centered]))
         return text
     }

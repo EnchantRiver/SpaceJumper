@@ -1,18 +1,16 @@
-<p align="center"><img src="Images/AppIcon.png" width="160" alt="SpaceJumper's icon: a desktop monitor whose screen shows a jump to lightspeed, in front of a night sky with stars"></p>
+<p align="center"><img src="Images/AppIcon.png" width="160" alt="SpaceJumper Local's icon: a desktop monitor whose screen shows a jump to lightspeed, in front of a night sky with stars"></p>
 
-# SpaceJumper
+# SpaceJumper Local
 
-[![notarized download](https://img.shields.io/github/actions/workflow/status/alberti42/SpaceJumper/verify-release.yml?label=notarized%20download&logo=apple)](https://github.com/alberti42/SpaceJumper/actions/workflows/verify-release.yml)
-[![build](https://img.shields.io/github/actions/workflow/status/alberti42/SpaceJumper/build.yml?branch=main&label=build)](https://github.com/alberti42/SpaceJumper/actions/workflows/build.yml)
-[![license](https://img.shields.io/github/license/alberti42/SpaceJumper)](LICENSE)
+A GPL-3.0 local fork of [SpaceJumper](https://github.com/alberti42/SpaceJumper) by Andrea Alberti. The app is named **SpaceJumper Local** and has the bundle identifier `io.enchantriver.SpaceJumperLocal`; its executable remains `SpaceJumper`.
 
 **A menu-bar app for macOS that sets how long the animations take when you switch Spaces and when the hidden menu bar and Dock appear, down to no animation at all. It also launches apps with keyboard shortcuts.**
 
 Ever wished you could jump between your Mac's Spaces like a Star Wars starship
-making the jump to lightspeed? SpaceJumper switches Spaces instantly, without macOS's slide. And
+making the jump to lightspeed? SpaceJumper Local switches Spaces instantly, without macOS's slide. And
 if you'd like to see the jump, you can set how long it takes.
 
-**[Download SpaceJumper.zip](https://github.com/alberti42/SpaceJumper/releases/latest/download/SpaceJumper.zip)** (latest release, signed and notarized). See [Installation](#installation).
+This fork does not include an automatic updater or publish prebuilt releases. See [Installation](#installation) to build it yourself.
 
 Free and open source (GPL-3.0). Requires macOS 15 Sequoia or later; runs natively on
 Apple silicon and Intel Macs. Works with System Integrity Protection (SIP)
@@ -28,9 +26,11 @@ appears at once. If you prefer a slide, set its duration: SpaceJumper slides
 the Spaces through the same WindowServer operations the Dock uses, and you
 choose how long the slide takes.
 
+<p><em>The screenshots below are from upstream SpaceJumper and may differ from this fork; update controls shown in them are not included here.</em></p>
+
 <table>
   <tr>
-    <td valign="middle" width="40%"><img src="Images/Menu.png" width="100%" alt="SpaceJumper's menu-bar item showing the Spaces 1 to 4 with Space 1 current, and its menu: Desktop 1 of 4, Settings…, About SpaceJumper, Copy Diagnostics…, Check for Updates…, Quit SpaceJumper"></td>
+    <td valign="middle" width="40%"><img src="Images/Menu.png" width="100%" alt="Upstream SpaceJumper menu-bar screenshot; the update command shown is not included in SpaceJumper Local"></td>
     <td valign="middle" width="60%">
       <p>The menu-bar item shows a number for every Space, with the Spaces not
       shown on their display dimmed: the bright number is the Space you are on.</p>
@@ -44,7 +44,7 @@ choose how long the slide takes.
 
 <table>
   <tr>
-    <td valign="top" width="50%"><img src="Images/Settings-General.png" width="100%" alt="SpaceJumper's Settings, General tab: the menu bar showing every Space, the underline of the active display, the frame and shape, the name of full-screen Spaces, startup and updates"></td>
+    <td valign="top" width="50%"><img src="Images/Settings-General.png" width="100%" alt="Upstream SpaceJumper Settings, General tab; update controls shown are not included in SpaceJumper Local"></td>
     <td valign="top" width="50%"><img src="Images/Settings-Spaces.png" width="100%" alt="SpaceJumper's Settings, Spaces tab: the transition with Duration, wrap-around and Reduce motion, the shortcuts with the modifier-key field, Go to the previous Space and numbering, and trackpad swipes"></td>
   </tr>
 </table>
@@ -121,7 +121,7 @@ choose how long the slide takes.
   Space of the display where you last clicked, activated an app or
   switched Spaces is underlined (can be switched off).
 - **Settings window** (Settings… in the menu, ⌘,), shown
-  [above](#spacejumper). Besides the options in this list, it lists the
+  [above](#spacejumper-local). Besides the options in this list, it lists the
   macOS shortcuts that use the same keys, and
   shows the macOS settings that affect SpaceJumper: how swiping between Spaces
   is set in Trackpad settings, whether macOS switches Spaces when an app is
@@ -159,10 +159,9 @@ choose how long the slide takes.
   slides. Restore Defaults removes these settings. See
   [The hidden Dock](#the-hidden-dock).
 - **Several displays**: the shortcuts and swipes act on the display under the pointer, as in macOS.
-- **Open at login**, through a login helper registered with macOS.
-- **Updates** through [Sparkle](https://sparkle-project.org): SpaceJumper
-  checks for a new version once a week, or when you choose Check for Updates in
-  its menu.
+- **Open at login**, through a per-user LaunchAgent managed by the app.
+- **No automatic updates**: this fork has no updater and does not check for or
+  download releases. Build a newer revision from source when you choose.
 - **Works with System Integrity Protection (SIP) enabled**, as it is on every
   Mac by default: you do not need to turn it off. SpaceJumper loads no code
   into other processes.
@@ -182,29 +181,24 @@ Not yet tested:
 
 ## Installation
 
-1. Download [`SpaceJumper.zip`](https://github.com/alberti42/SpaceJumper/releases/latest/download/SpaceJumper.zip)
-   from the [latest release](https://github.com/alberti42/SpaceJumper/releases/latest).
-2. Unzip it and move `SpaceJumper.app` to the Applications folder.
-3. Open it. The numbers of your Spaces appear in the menu bar, the current one bright.
-4. macOS asks whether SpaceJumper may use Accessibility. Allow it for instant
-   trackpad swipes (System Settings → Privacy & Security → Accessibility); the
-   keyboard shortcuts work without it. See
-   [Permissions and privacy](#permissions-and-privacy).
-5. If macOS's own shortcuts use the same keys, Settings → Spaces lists them
-   under Conflicts, with a button that opens Keyboard Shortcuts, where you
-   turn them off.
-6. To start SpaceJumper when you log in, turn on Open at Login in its Settings.
-
-With [Homebrew](https://brew.sh), `brew install --cask alberti42/tap/spacejumper`
-does steps 1 and 2. `brew uninstall --zap spacejumper` also removes SpaceJumper's
-settings.
-
-The app is signed with a Developer ID and notarized by Apple. To check where a
-downloaded ZIP was built:
+Build the app from this checkout and open it:
 
 ```sh
-gh attestation verify SpaceJumper.zip --repo alberti42/SpaceJumper
+make app
+open build/SpaceJumper.app
 ```
+
+1. In Settings → Spaces, choose **Ask Again** to request Accessibility access,
+   or grant it in System Settings → Privacy & Security → Accessibility.
+   Mission Control switching and wrap-around swipes require access. See
+   [Permissions and privacy](#permissions-and-privacy).
+2. This fork has a different bundle identifier from upstream SpaceJumper, so
+   macOS treats it as a separate app. Grant Accessibility permission to
+   **SpaceJumper Local** even if you already granted it to SpaceJumper.
+3. If macOS's own shortcuts use the same keys, Settings → Spaces lists them
+   under Conflicts, with a button that opens Keyboard Shortcuts, where you
+   turn them off.
+4. To start SpaceJumper Local when you log in, turn on Open at Login in Settings.
 
 To report a security problem privately, see [SECURITY.md](SECURITY.md).
 
@@ -219,9 +213,8 @@ To report a security problem privately, see [SECURITY.md](SECURITY.md).
   switches instead. On the Mission Control fallback, ordinary swipes remain
   native; when Wrap around is on, SpaceJumper watches only to intercept a swipe
   at an end Space and select the other end through Mission Control. That
-  fallback edge handling also needs Accessibility access. On first launch
-  SpaceJumper asks for access to intercept direct-path swipes; Settings shows
-  whether it has access. Without access, swipes stay native. SpaceJumper only
+  fallback edge handling also needs Accessibility access. Settings shows whether it has
+  access; the app does not request it automatically at startup. Without access, swipes stay native. SpaceJumper only
   looks at the trackpad's Dock swipe events and, before macOS 27.2.1, when a
   swipe begins, at the Dock's accessibility elements to tell whether App
   Exposé is open. It does not read the keyboard.
@@ -252,16 +245,11 @@ To report a security problem privately, see [SECURITY.md](SECURITY.md).
   macOS preferences `AppleSpacesSwitchOnActivate` and `mru-spaces` and the
   Dock's keys (see [The hidden Dock](#the-hidden-dock)); SpaceJumper changes
   them only when you use one of them.
-- SpaceJumper connects to the network only for updates: it downloads the
-  update feed (`Releases/appcast.xml` in this repository) from GitHub, and, when
-  you install an update, `SpaceJumper.zip` from GitHub Releases. Sparkle sends
-  no system profile; the requests carry the names and versions of SpaceJumper
-  and Sparkle in the User-Agent header. Turn off "Check for updates
-  automatically" in Settings → General to check only when you choose Check for
-  Updates.
-- SpaceJumper collects no data.
+- SpaceJumper Local includes no software updater and makes no network requests
+  to check for or download updates. To update, build a newer revision yourself.
+- SpaceJumper Local collects no data.
 - Its settings (modifier keys, shortcut groups, swipes, wrapping, ⌘Tab) are stored in
-  `~/Library/Preferences/io.alberti42.SpaceJumper.plist`.
+  `~/Library/Preferences/io.enchantriver.SpaceJumperLocal.plist`.
 
 ## Troubleshooting
 
@@ -516,8 +504,8 @@ The 0.2 s has no control in Settings. To try another value (in
 milliseconds; SpaceJumper reads it within 5 s):
 
 ```sh
-defaults write io.alberti42.SpaceJumper menuBarHideDelayMilliseconds -int 300
-defaults delete io.alberti42.SpaceJumper menuBarHideDelayMilliseconds   # back to 200
+defaults write io.enchantriver.SpaceJumperLocal menuBarHideDelayMilliseconds -int 300
+defaults delete io.enchantriver.SpaceJumperLocal menuBarHideDelayMilliseconds   # back to 200
 ```
 
 A value close to 0 can make the menu bar hide and show again, when macOS's
@@ -603,13 +591,9 @@ this Mac's architecture. To sign with a Developer ID, set `SIGN_IDENTITY`:
 SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" make app
 ```
 
-To use your own signing identity, also change the bundle identifiers
-`io.alberti42.SpaceJumper` and `io.alberti42.SpaceJumper.LoginHelper` in
-`Resources/Info.plist`, `Resources/LoginHelper-Info.plist`,
-`Sources/LoginHelper/main.swift` and `Sources/SpaceJumper/LoginItem.swift`.
-To publish your own updates, set `SUFeedURL` (your appcast) and
-`SUPublicEDKey` (your EdDSA public key) in `Resources/Info.plist`; otherwise
-your build offers the updates published in this repository.
+The app uses the fork-specific bundle identifier
+`io.enchantriver.SpaceJumperLocal`. The fork does not include an updater or
+automatic update checks; rebuild from source to use a newer revision.
 
 The executable also takes commands, which switch once and exit:
 

@@ -31,7 +31,7 @@ jobs:
     # guard is a second check. Pre-releases are handed out by link only, so they
     # must never reach the appcast.
     # workflow_dispatch carries no release payload, so it is always allowed.
-    if: github.event_name == 'workflow_dispatch' || github.event.release.prerelease == false
+    if: github.repository == 'alberti42/SpaceJumper' && (github.event_name == 'workflow_dispatch' || github.event.release.prerelease == false)
     runs-on: macos-26
     permissions:
       contents: write

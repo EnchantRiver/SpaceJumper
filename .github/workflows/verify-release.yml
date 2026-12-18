@@ -26,6 +26,7 @@ permissions:
 
 jobs:
   verify:
+    if: github.repository == 'alberti42/SpaceJumper'
     runs-on: macos-26
     env:
       GH_TOKEN: ${{ github.token }}

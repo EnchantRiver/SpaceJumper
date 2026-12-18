@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Only the latest release receives fixes. SpaceJumper updates itself through Sparkle, so a fix reaches users with the next release.
+SpaceJumper Local is a manually built fork. Rebuild and install the latest source to apply fixes.
 
 ## Reporting a vulnerability
 
@@ -20,8 +20,9 @@ Include the SpaceJumper version (select SpaceJumper.app in the Finder and choose
 - It reads the trackpad and Dock preferences it reports in Settings: `com.apple.AppleMultitouchTrackpad` (`TrackpadThreeFingerHorizSwipeGesture`, `TrackpadFourFingerHorizSwipeGesture`) and `com.apple.dock` (`mru-spaces`, `autohide`, `autohide-delay`, `digduration-duration`, `autohide-time-modifier`).
 - It writes macOS preferences only when you change them in its Settings: `AppleSpacesSwitchOnActivate` in the global domain, in `com.apple.dock` `mru-spaces` and the keys of Settings → macOS → Dock, and for the menu bar `com.apple.controlcenter AutoHideMenuBarOption` and the global `_HIHideMenuBar` and `AppleMenuBarVisibleInFullscreen` (with `CGSSetMenuBarAutohideEnabled`, as System Settings does). It turns "Automatically hide and show the Dock" on or off through `CoreDockSetAutoHideEnabled`, as System Settings does, and after a change to `mru-spaces` or the other Dock keys it restarts the Dock (`SIGTERM`, as `killall Dock` does).
 - With "Show the menu bar sooner" on, it reads the pointer's position 60 times a second (`NSEvent.mouseLocation`, no permission) and shows the menu bar through WindowServer's override (`SLSSetMenuBarVisibilityOverrideOnDisplay`).
-- It connects to the network only for updates: it downloads `Releases/appcast.xml` from this repository and, when you install an update, `SpaceJumper.zip` from GitHub Releases. Sparkle installs an update only if the ZIP's EdDSA signature matches the public key in the app.
-- Each release ZIP is built by GitHub Actions from the tagged source, signed with a Developer ID, notarized by Apple, and carries a build provenance attestation. To check where a downloaded ZIP was built:
+- The local fork does not check for or download updates. Open at Login creates a per-user LaunchAgent only when enabled; disabling it removes the agent.
+- The Mission Control fallback uses Accessibility to select the target Space and, when wrapping is enabled, handle edge swipes.
+- The following verification applies only to upstream release ZIPs, not local builds:
 
   ```sh
   gh attestation verify SpaceJumper.zip --repo alberti42/SpaceJumper

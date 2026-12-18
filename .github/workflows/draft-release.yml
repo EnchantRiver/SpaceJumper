@@ -27,6 +27,7 @@ on:
 
 jobs:
   release:
+    if: github.repository == 'alberti42/SpaceJumper'
     runs-on: macos-26
     permissions:
       contents: write           # needed to create the release

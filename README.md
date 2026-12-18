@@ -145,8 +145,9 @@ choose how long the slide takes.
   on" in Settings → Spaces.
 - **Wrap around** (off by default): ⌃← ⌃→ and trackpad swipes go from the last
   Space to the first and back. When macOS requires the Mission Control
-  fallback, SpaceJumper intercepts only an edge swipe for the wrap; ordinary
-  swipes keep macOS's native animation.
+  fallback, SpaceJumper observes edge swipes in listen-only mode (requiring
+  Input Monitoring) and wraps through Mission Control without blocking the
+  native event; ordinary swipes keep macOS's native animation.
 - **Hidden menu bar** (Settings → macOS → Menu Bar): choose macOS's
   "Automatically hide and show the menu bar", and, with "Show the menu bar
   sooner" (off by default), the hidden menu bar slides in when the pointer
@@ -188,9 +189,13 @@ make app
 open build/SpaceJumper.app
 ```
 
-1. In Settings → Spaces, choose **Ask Again** to request Accessibility access,
-   or grant it in System Settings → Privacy & Security → Accessibility.
-   Mission Control switching and wrap-around swipes require access. See
+1. On macOS 27.3 or later, open System Settings → Privacy & Security →
+   System & App Protection Override. Select **SpaceJumper Local**, then
+   **Choose Apps** and `/System/Library/CoreServices/WindowManager.app` if offered.
+   Cancel any full override prompt. If this target is unavailable, the scoped
+   fallback cannot be enabled. Earlier versions use the Accessibility pane.
+   Wrap-around swipes on the Mission Control
+   fallback also require Input Monitoring (`Privacy_ListenEvent`). See
    [Permissions and privacy](#permissions-and-privacy).
 2. This fork has a different bundle identifier from upstream SpaceJumper, so
    macOS treats it as a separate app. Grant Accessibility permission to
@@ -210,28 +215,33 @@ To report a security problem privately, see [SECURITY.md](SECURITY.md).
   shortcuts needs Accessibility access to `WindowManager`
   (`com.apple.WindowManager`) to select a Space in Mission Control. On macOS
   27.3 and later, SpaceJumper checks specifically for `WindowManager` access
-  (a per-app grant for an unrelated app is not treated as sufficient, and
-  **Ask Again** requests `WindowManager` access when Mission Control switching
-  needs it).
-- Instant trackpad swipes need full Accessibility access (System & App
-  Protection Override on macOS 27.3 and later). On the direct switching
-  path, SpaceJumper reads the swipe events before the Dock, drops them and
-  switches instead. On the Mission Control fallback, ordinary swipes remain
-  native; when Wrap around is on, SpaceJumper watches only to intercept a swipe
-  at an end Space and select the other end through Mission Control. Once
-  `WindowManager` access is granted, SpaceJumper attempts to start that
-  edge-swipe event tap (`CGEvent.tapCreate`) directly without pre-requiring
-  all-application access or showing a broad prompt. If macOS refuses the event
-  tap under a scoped `WindowManager`-only grant, Settings reports that
-  wrap-around swipe access is unavailable and **Ask Again** on the Mission
-  Control fallback path continues to request only `WindowManager` access
-  (enabling wrap-around edge swipes when the OS requires System & App
-  Protection Override must be done manually in System Settings → Privacy &
-  Security → Accessibility). Settings shows whether it has
-  access; the app does not request it automatically at startup. Without access, swipes stay native. SpaceJumper only
-  looks at the trackpad's Dock swipe events and, before macOS 27.2.1, when a
-  swipe begins, at the Dock's accessibility elements to tell whether App
-  Exposé is open. It does not read the keyboard.
+  (a per-app grant for an unrelated app is not treated as sufficient). When
+  **Ask Again** is used on the fallback path, it requests `WindowManager`
+  access if the targeted option is available, or opens
+  `Privacy_Accessibility` in System Settings instead of prompting for
+  all-application access if the target key is unavailable. For manual setup in
+  System Settings → Privacy & Security → System & App Protection Override, choose apps where
+  Apple offers per-app selection and pick
+  `/System/Library/CoreServices/WindowManager.app`, and cancel any prompt for a
+  full all-application override.
+- Instant trackpad swipes on the direct switching path need full Accessibility
+  access (System & App Protection Override on macOS 27.3 and later):
+  SpaceJumper reads the swipe events before the Dock, drops them and switches
+  instead. On the Mission Control fallback, ordinary swipes remain native and
+  global Accessibility is not required; when Wrap around is on, SpaceJumper
+  uses a listen-only event tap once `WindowManager` access and Input
+  Monitoring (`Privacy_ListenEvent`) are granted. Input Monitoring is checked
+  without prompting (`CGPreflightListenEventAccess`) and requested
+  (`CGRequestListenEventAccess`) only after an explicit user action, opening
+  `Privacy_ListenEvent` if needed. Because the fallback wrap-around tap is
+  listen-only, it observes edge swipes and triggers Mission Control without
+  blocking or modifying the native Dock swipe event; macOS still receives the
+  boundary gesture, and full instant swipe interception is not available on
+  this path. Settings shows whether access is granted; the app does not request
+  permissions automatically at startup. Without access, swipes stay native.
+  SpaceJumper only looks at the trackpad's Dock swipe events and, before macOS
+  27.2.1, when a swipe begins, at the Dock's accessibility elements to tell
+  whether App Exposé is open. It does not read the keyboard.
 - Moving the pointer with the focus needs Accessibility access: SpaceJumper
   watches which window has the keyboard focus, asks which app is under a
   click, and notes that a key was pressed, not which one. An event tap sees
@@ -289,7 +299,8 @@ Common cases:
 - **A swipe at the first or last desktop does nothing.** There is no Space
   in that direction. Turn on "Wrap around from the last Space to the first"
   to go to the other end. On macOS's Mission Control fallback, this requires
-  Accessibility access; without it, macOS handles the swipe natively.
+  `WindowManager` Accessibility access and Input Monitoring
+  (`Privacy_ListenEvent`); without them, macOS handles the swipe natively.
 - **A shortcut switches with the animation, or twice.** A macOS shortcut on the
   same keys is still on. Settings → Spaces lists it under Conflicts, with a
   button to Keyboard Shortcuts. Or choose other modifier keys.
@@ -389,45 +400,48 @@ The CLI waits synchronously, polls the requested display for up to three
 seconds for WindowServer to confirm the switch, and reports failures. Copy
 Diagnostics… and `--list` identify this fallback.
 
-The fallback depends on Accessibility access to `WindowManager`
-(`com.apple.WindowManager`) and on the `WindowManager`
-accessibility elements that macOS currently exposes (`mc.spaces.list`); either
-may change in a future macOS release. On macOS 27.3 and later, SpaceJumper
-dynamically looks up `kAXTrustedCheckOptionTargetBundleIdentifier` for
-`com.apple.WindowManager` for Mission Control switching and
-`kAXTrustedCheckTargetAllApplications` (System & App Protection Override) for
-direct-path event-tap checks (preserving `AXIsProcessTrusted()` on earlier
-macOS releases and compiling on older SDKs). On the Mission Control fallback
-path, **Ask Again** requests only `com.apple.WindowManager` access and never
-escalates to an all-applications prompt; wrap-around edge swipes attempt
-`CGEvent.tapCreate` once `WindowManager` is authorized and surface as
-unavailable in Settings if the OS refuses the tap. SpaceJumper does not change
-privacy settings or request access automatically. Without access, its
-Space-switching hotkeys are left unregistered so they do not consume keys they
-cannot handle; the menu and Settings point to the existing Accessibility
-controls (`Privacy_Accessibility` in System Settings, or **Ask Again** for
-explicit `WindowManager` prompts). If Mission
-Control cannot expose an unambiguous target, or WindowServer does not confirm
-it, the switch fails instead of claiming success. SpaceJumper reads the
-selected display's current Space from its entry in WindowServer's managed
-display-spaces list, not from a global active-Space ID: the pointer display may
-differ from the keyboard-active display. On multi-display setups, SpaceJumper
-identifies that display's AX list by its display ID or by a frame contained
-unambiguously within that display. It never infers the target display from
-list/button counts; if identity or geometry is ambiguous, switching and cleanup
-fail closed. The fallback uses macOS's Mission Control animation, so
-SpaceJumper's custom slide/fade duration does not apply. On these builds,
-ordinary trackpad swipes and Mission Control shortcuts remain native. With
-Wrap around on, an Accessibility event tap observes Dock swipe events and
-intercepts only a swipe that would cross an end Space; the native Dock swipe
-is stopped and SpaceJumper selects the opposite end through Mission Control.
-Other swipes pass through unchanged. The fallback does not synthesize
-keyboard events or Dock swipes, avoiding a native and SpaceJumper switch for
-one gesture; unrelated keyboard combinations remain untouched. Native swipe
-behavior still depends on the user's Trackpad settings. Other macOS builds
-keep the existing direct SkyLight path. Synthetic Dock-swipe events are not
-used: the old field-based recipe no longer works on macOS 27, and newer
-recipes depend on undocumented HID-event attachment behavior.
+The fallback uses `WindowManager` (`com.apple.WindowManager`)
+accessibility controls (`mc.spaces.list`) and may change in a future macOS
+release. On macOS 27.3 and later, SpaceJumper dynamically looks up
+`kAXTrustedCheckOptionTargetBundleIdentifier` for `com.apple.WindowManager` for
+Mission Control switching and `kAXTrustedCheckTargetAllApplications` (System &
+App Protection Override) for direct-path event-tap checks (preserving
+`AXIsProcessTrusted()` on earlier macOS releases and compiling on older SDKs).
+On the Mission Control fallback path, **Ask Again** requests only
+`com.apple.WindowManager` access when the target key is available, and opens
+`Privacy_Accessibility` instead of prompting for all-application access when it
+is not; for manual setup, choose apps where Apple offers per-app selection,
+pick `/System/Library/CoreServices/WindowManager.app`, and cancel any prompt
+for a full override. Wrap-around edge swipes on the fallback use a listen-only
+event tap (`CGEvent.tapCreate`) gated by non-prompting Input Monitoring
+preflight (`CGPreflightListenEventAccess`) and `WindowManager` access, without
+requiring global Accessibility; `CGRequestListenEventAccess` is called only
+after an explicit user action, opening `Privacy_ListenEvent` if needed.
+SpaceJumper does not change privacy settings or request access automatically.
+Without access, its Space-switching hotkeys are left unregistered so they do
+not consume keys they cannot handle; the menu and Settings point to
+`Privacy_Accessibility` or `Privacy_ListenEvent` as needed. If Mission Control
+cannot expose an unambiguous target, or WindowServer does not confirm it, the
+switch fails instead of claiming success. SpaceJumper reads the selected
+display's current Space from its entry in WindowServer's managed display-spaces
+list, not from a global active-Space ID: the pointer display may differ from
+the keyboard-active display. On multi-display setups, SpaceJumper identifies
+that display's AX list by its display ID or by a frame contained unambiguously
+within that display. It never infers the target display from list/button
+counts; if identity or geometry is ambiguous, switching and cleanup fail
+closed. The fallback uses macOS's Mission Control animation, so SpaceJumper's
+custom slide/fade duration does not apply. On these builds, ordinary trackpad
+swipes and Mission Control shortcuts remain native. With Wrap around on, the
+listen-only tap observes Dock swipe events at an end Space and selects the
+opposite end through Mission Control; because it is listen-only, it cannot
+block or modify the native swipe event before the Dock sees it, so macOS still
+receives the boundary gesture while SpaceJumper wraps. The fallback does not
+synthesize keyboard events or Dock swipes, avoiding a native and SpaceJumper
+switch for one gesture; unrelated keyboard combinations remain untouched.
+Native swipe behavior still depends on the user's Trackpad settings. Other
+macOS builds keep the existing direct SkyLight path. Synthetic Dock-swipe
+events are not used: the old field-based recipe no longer works on macOS 27, and
+newer recipes depend on undocumented HID-event attachment behavior.
 
 With a transition duration set, SpaceJumper slides the Spaces with the
 operations the Dock uses, and sets the duration itself: it shows the new

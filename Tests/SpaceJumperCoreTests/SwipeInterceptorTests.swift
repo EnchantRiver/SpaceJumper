@@ -165,4 +165,221 @@ private func ended(velocity: Double = 0) -> DockSwipeEvent { DockSwipeEvent(phas
         #expect(interceptor.handle(DockSwipeEvent(phase: .cancelled), shouldWrap: atLeftBoundary) == .pass)
         #expect(!interceptor.isTracking)
     }
+
+    @Test func listenOnlyWrapAroundNeitherDropsNorModifiesEvents() {
+        for passesEndedWithoutMotion in [false, true] {
+            var interceptor = SwipeInterceptor(
+                passesEndedWithoutMotion: passesEndedWithoutMotion,
+                mode: .listenOnlyWrapAround
+            )
+            let atLeftBoundary: (Direction) -> Bool = { $0 == .left }
+
+            #expect(interceptor.handle(DockSwipeEvent(phase: .mayBegin), shouldWrap: atLeftBoundary).action == .pass)
+            #expect(interceptor.handle(DockSwipeEvent(phase: nil), shouldWrap: atLeftBoundary).action == .pass)
+            #expect(interceptor.handle(began(), shouldWrap: atLeftBoundary) == .pass)
+            #expect(interceptor.handleCompanionGesture() == .pass)
+            #expect(interceptor.handle(changed(0), shouldWrap: atLeftBoundary) == .pass)
+            #expect(interceptor.handle(changed(-0.2), shouldWrap: atLeftBoundary) == .pass)
+            #expect(interceptor.handleCompanionGesture() == .pass)
+
+            let endVerdict = interceptor.handle(ended(velocity: -2), shouldWrap: atLeftBoundary)
+            #expect(endVerdict == SwipeVerdict(.pass, switchDirection: .left))
+            #expect(interceptor.handleCompanionGesture() == .pass)
+
+            _ = interceptor.handle(began(), shouldWrap: atLeftBoundary)
+            #expect(interceptor.handle(DockSwipeEvent(phase: .cancelled), shouldWrap: atLeftBoundary) == .pass)
+
+            #expect(interceptor.handle(began(), leftToDock: true, shouldWrap: atLeftBoundary) == .pass)
+            #expect(interceptor.handle(changed(-0.2), shouldWrap: atLeftBoundary) == .pass)
+            #expect(interceptor.handle(ended(velocity: -2), shouldWrap: atLeftBoundary) == .pass)
+        }
+    }
+
+    @Test func listenOnlyWrapAroundTriggersOutwardFirstAndLastOnlyOnceAtEnd() {
+        for (progress, direction) in [(-0.01, Direction.left), (0.01, Direction.right)] {
+            var interceptor = SwipeInterceptor(
+                passesEndedWithoutMotion: false,
+                mode: .listenOnlyWrapAround
+            )
+            let atBoundary: (Direction) -> Bool = { $0 == direction }
+
+            #expect(interceptor.handle(began(), shouldWrap: atBoundary) == .pass)
+            #expect(interceptor.handle(changed(0), shouldWrap: atBoundary) == .pass)
+            #expect(interceptor.handle(changed(progress), shouldWrap: atBoundary) == .pass)
+            #expect(interceptor.handle(changed(progress * 2), shouldWrap: atBoundary) == .pass)
+            #expect(interceptor.handle(ended(velocity: progress), shouldWrap: atBoundary)
+                    == SwipeVerdict(.pass, switchDirection: direction))
+            #expect(!interceptor.isTracking)
+
+            // Flick without Changed events uses Ended velocity once at the end.
+            #expect(interceptor.handle(began(), shouldWrap: atBoundary) == .pass)
+            #expect(interceptor.handle(ended(velocity: progress), shouldWrap: atBoundary)
+                    == SwipeVerdict(.pass, switchDirection: direction))
+            #expect(!interceptor.isTracking)
+
+            // Ended with zero velocity falls back to last Changed direction.
+            #expect(interceptor.handle(began(), shouldWrap: atBoundary) == .pass)
+            #expect(interceptor.handle(changed(progress), shouldWrap: atBoundary) == .pass)
+            #expect(interceptor.handle(ended(velocity: 0), shouldWrap: atBoundary)
+                    == SwipeVerdict(.pass, switchDirection: direction))
+            #expect(!interceptor.isTracking)
+
+            // Ended without any motion does not switch.
+            #expect(interceptor.handle(began(), shouldWrap: atBoundary) == .pass)
+            #expect(interceptor.handle(ended(), shouldWrap: atBoundary) == .pass)
+            #expect(!interceptor.isTracking)
+        }
+    }
+
+    @Test func listenOnlyWrapAroundCancellationDoesNotTriggerAndResetsTracking() {
+        var interceptor = SwipeInterceptor(passesEndedWithoutMotion: true, mode: .listenOnlyWrapAround)
+        let atLeftBoundary: (Direction) -> Bool = { $0 == .left }
+
+        #expect(interceptor.handle(began(), shouldWrap: atLeftBoundary) == .pass)
+        #expect(interceptor.handle(changed(-0.2), shouldWrap: atLeftBoundary) == .pass)
+        #expect(interceptor.handle(DockSwipeEvent(phase: .cancelled), shouldWrap: atLeftBoundary) == .pass)
+        #expect(!interceptor.isTracking)
+        #expect(interceptor.handleCompanionGesture() == .pass)
+        #expect(interceptor.handle(ended(velocity: -2), shouldWrap: atLeftBoundary) == .pass)
+
+        #expect(interceptor.handle(began(), shouldWrap: atLeftBoundary) == .pass)
+        #expect(interceptor.handle(changed(-0.2), shouldWrap: atLeftBoundary) == .pass)
+        #expect(interceptor.handle(ended(velocity: -2), shouldWrap: atLeftBoundary)
+                == SwipeVerdict(.pass, switchDirection: .left))
+        #expect(!interceptor.isTracking)
+    }
+
+    @Test func listenOnlyWrapAroundReversalCases() {
+        let atLeftBoundary: (Direction) -> Bool = { $0 == .left }
+
+        // Initially inward, then turning outward before ending outward: triggers outward.
+        do {
+            var interceptor = SwipeInterceptor(passesEndedWithoutMotion: true, mode: .listenOnlyWrapAround)
+            #expect(interceptor.handle(began(), shouldWrap: atLeftBoundary) == .pass)
+            #expect(interceptor.handle(changed(0.2), shouldWrap: atLeftBoundary) == .pass)
+            #expect(interceptor.handle(changed(-0.1), shouldWrap: atLeftBoundary) == .pass)
+            #expect(interceptor.handle(ended(velocity: -1), shouldWrap: atLeftBoundary)
+                    == SwipeVerdict(.pass, switchDirection: .left))
+        }
+
+        // Inward Changed followed immediately by outward velocity at Ended: must not trigger.
+        do {
+            var interceptor = SwipeInterceptor(passesEndedWithoutMotion: true, mode: .listenOnlyWrapAround)
+            #expect(interceptor.handle(began(), shouldWrap: atLeftBoundary) == .pass)
+            #expect(interceptor.handle(changed(0.2), shouldWrap: atLeftBoundary) == .pass)
+            #expect(interceptor.handle(ended(velocity: -1), shouldWrap: atLeftBoundary) == .pass)
+        }
+
+        // Outward Changed followed by inward velocity at Ended: must not trigger.
+        do {
+            var interceptor = SwipeInterceptor(passesEndedWithoutMotion: true, mode: .listenOnlyWrapAround)
+            #expect(interceptor.handle(began(), shouldWrap: atLeftBoundary) == .pass)
+            #expect(interceptor.handle(changed(-0.2), shouldWrap: atLeftBoundary) == .pass)
+            #expect(interceptor.handle(ended(velocity: 1), shouldWrap: atLeftBoundary) == .pass)
+        }
+
+        // Outward Changed turning inward in Changed and ending inward: must not trigger.
+        do {
+            var interceptor = SwipeInterceptor(passesEndedWithoutMotion: true, mode: .listenOnlyWrapAround)
+            #expect(interceptor.handle(began(), shouldWrap: atLeftBoundary) == .pass)
+            #expect(interceptor.handle(changed(-0.2), shouldWrap: atLeftBoundary) == .pass)
+            #expect(interceptor.handle(changed(0.1), shouldWrap: atLeftBoundary) == .pass)
+            #expect(interceptor.handle(ended(velocity: 1), shouldWrap: atLeftBoundary) == .pass)
+        }
+    }
+
+    @Test func listenOnlyWrapAroundNonEdgeLandingOnEdgeDoesNotTrigger() {
+        // Started on a middle Space, landed on the left edge before Ended.
+        do {
+            var interceptor = SwipeInterceptor(passesEndedWithoutMotion: true, mode: .listenOnlyWrapAround)
+            var isAtLeftEdge = false
+            let shouldWrap: (Direction) -> Bool = { $0 == .left && isAtLeftEdge }
+
+            #expect(interceptor.handle(began(), shouldWrap: shouldWrap) == .pass)
+            #expect(interceptor.handle(changed(-0.3), shouldWrap: shouldWrap) == .pass)
+            isAtLeftEdge = true
+            #expect(interceptor.handle(ended(velocity: -2), shouldWrap: shouldWrap) == .pass)
+            #expect(!interceptor.isTracking)
+        }
+
+        // Started on the right edge, swiped left onto the left edge before Ended.
+        do {
+            var interceptor = SwipeInterceptor(passesEndedWithoutMotion: true, mode: .listenOnlyWrapAround)
+            var currentEdge: Direction? = .right
+            let shouldWrap: (Direction) -> Bool = { $0 == currentEdge }
+
+            #expect(interceptor.handle(began(), shouldWrap: shouldWrap) == .pass)
+            #expect(interceptor.handle(changed(-0.5), shouldWrap: shouldWrap) == .pass)
+            currentEdge = .left
+            #expect(interceptor.handle(ended(velocity: -2), shouldWrap: shouldWrap) == .pass)
+            #expect(!interceptor.isTracking)
+        }
+    }
+
+    @Test func listenOnlyWrapAroundMissingAndRepeatedPhases() {
+        let atLeftBoundary: (Direction) -> Bool = { $0 == .left }
+
+        // Missing Began: Changed, Ended, and Cancelled pass without triggering.
+        do {
+            var interceptor = SwipeInterceptor(passesEndedWithoutMotion: true, mode: .listenOnlyWrapAround)
+            #expect(interceptor.handle(changed(-0.2), shouldWrap: atLeftBoundary) == .pass)
+            #expect(interceptor.handle(ended(velocity: -2), shouldWrap: atLeftBoundary) == .pass)
+            #expect(interceptor.handle(DockSwipeEvent(phase: .cancelled), shouldWrap: atLeftBoundary) == .pass)
+            #expect(!interceptor.isTracking)
+        }
+
+        // Repeated Ended only triggers on the first Ended.
+        do {
+            var interceptor = SwipeInterceptor(passesEndedWithoutMotion: true, mode: .listenOnlyWrapAround)
+            #expect(interceptor.handle(began(), shouldWrap: atLeftBoundary) == .pass)
+            #expect(interceptor.handle(changed(-0.2), shouldWrap: atLeftBoundary) == .pass)
+            #expect(interceptor.handle(ended(velocity: -2), shouldWrap: atLeftBoundary)
+                    == SwipeVerdict(.pass, switchDirection: .left))
+            #expect(interceptor.handle(ended(velocity: -2), shouldWrap: atLeftBoundary) == .pass)
+            #expect(!interceptor.isTracking)
+        }
+
+        // Repeated Cancelled stays idle and does not trigger.
+        do {
+            var interceptor = SwipeInterceptor(passesEndedWithoutMotion: true, mode: .listenOnlyWrapAround)
+            #expect(interceptor.handle(began(), shouldWrap: atLeftBoundary) == .pass)
+            #expect(interceptor.handle(DockSwipeEvent(phase: .cancelled), shouldWrap: atLeftBoundary) == .pass)
+            #expect(interceptor.handle(DockSwipeEvent(phase: .cancelled), shouldWrap: atLeftBoundary) == .pass)
+            #expect(!interceptor.isTracking)
+        }
+
+        // Repeated Began resets prior gesture state (and leftToDock).
+        do {
+            var interceptor = SwipeInterceptor(passesEndedWithoutMotion: true, mode: .listenOnlyWrapAround)
+            #expect(interceptor.handle(began(), leftToDock: true, shouldWrap: atLeftBoundary) == .pass)
+            #expect(interceptor.handle(began(), shouldWrap: atLeftBoundary) == .pass)
+            #expect(interceptor.handle(changed(-0.2), shouldWrap: atLeftBoundary) == .pass)
+            #expect(interceptor.handle(began(), shouldWrap: atLeftBoundary) == .pass)
+            #expect(interceptor.handle(ended(velocity: 0), shouldWrap: atLeftBoundary) == .pass)
+            #expect(!interceptor.isTracking)
+        }
+
+        // Unknown / mayBegin phases mid-swipe pass without disturbing tracking.
+        do {
+            var interceptor = SwipeInterceptor(passesEndedWithoutMotion: true, mode: .listenOnlyWrapAround)
+            #expect(interceptor.handle(began(), shouldWrap: atLeftBoundary) == .pass)
+            #expect(interceptor.handle(DockSwipeEvent(phase: .mayBegin), shouldWrap: atLeftBoundary) == .pass)
+            #expect(interceptor.handle(DockSwipeEvent(phase: nil), shouldWrap: atLeftBoundary) == .pass)
+            #expect(interceptor.handle(changed(-0.2), shouldWrap: atLeftBoundary) == .pass)
+            #expect(interceptor.handle(ended(velocity: -2), shouldWrap: atLeftBoundary)
+                    == SwipeVerdict(.pass, switchDirection: .left))
+        }
+    }
+
+    @Test func listenOnlyWrapAroundRechecksBoundaryAtEnd() {
+        var interceptor = SwipeInterceptor(passesEndedWithoutMotion: true, mode: .listenOnlyWrapAround)
+        var isAtLeftEdge = true
+        let shouldWrap: (Direction) -> Bool = { $0 == .left && isAtLeftEdge }
+
+        #expect(interceptor.handle(began(), shouldWrap: shouldWrap) == .pass)
+        #expect(interceptor.handle(changed(-0.2), shouldWrap: shouldWrap) == .pass)
+        isAtLeftEdge = false
+        #expect(interceptor.handle(ended(velocity: -2), shouldWrap: shouldWrap) == .pass)
+        #expect(!interceptor.isTracking)
+    }
 }

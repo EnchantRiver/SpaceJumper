@@ -60,16 +60,23 @@ public struct SwipeVerdict: Equatable, Sendable {
 /// direction and triggers the switch; later Changed events are dropped. In
 /// `.wrapAroundOnly` mode, Began and all events pass until the direction is
 /// known; native swipes pass unchanged unless they would wrap, in which case
-/// motion is dropped and the switch is handled by SpaceJumper. If a swipe
-/// ends before any progress, the Ended event's velocity gives the direction.
-/// The Ended event itself is dropped before macOS 27; from macOS 27 on, the
-/// Dock needs it to close its gesture state, so it is passed on without motion.
+/// motion is dropped and the switch is handled by SpaceJumper. In
+/// `.listenOnlyWrapAround` mode, all events always pass unchanged; an outward
+/// edge swipe triggers once after its Ended event (never on Cancelled) if the
+/// display was at that boundary when the swipe began and is still at that
+/// boundary when it ends. If a swipe ends before any progress, the Ended
+/// event's velocity gives the direction. The Ended event itself is dropped
+/// before macOS 27; from macOS 27 on, the Dock needs it to close its gesture
+/// state, so it is passed on without motion.
 public struct SwipeInterceptor: Sendable {
     public enum Mode: Equatable, Sendable {
         /// SpaceJumper handles every swipe instead of the Dock.
         case interceptAll
         /// Native swipes pass unchanged except those that wrap at an edge.
         case wrapAroundOnly
+        /// Passive wrap-around detection for listen-only taps: never drops or
+        /// modifies events, and triggers once on `.ended` for outward edge swipes.
+        case listenOnlyWrapAround
     }
 
     /// Whether Ended events are passed on without motion (macOS 27 and later)
@@ -80,6 +87,9 @@ public struct SwipeInterceptor: Sendable {
     private enum Decision: Equatable, Sendable { case undecided, native, intercepted }
     private var decision: Decision = .undecided
     private var hasSwitched = false
+    private var eligibleLeftAtStart = false
+    private var eligibleRightAtStart = false
+    private var lastChangedDirection: Direction?
 
     public init(passesEndedWithoutMotion: Bool, mode: Mode = .interceptAll) {
         self.passesEndedWithoutMotion = passesEndedWithoutMotion
@@ -99,6 +109,9 @@ public struct SwipeInterceptor: Sendable {
     /// Space.
     public mutating func handle(_ event: DockSwipeEvent, leftToDock: Bool = false,
                                 shouldWrap: (Direction) -> Bool = { _ in false }) -> SwipeVerdict {
+        if mode == .listenOnlyWrapAround {
+            return handleListenOnlyWrapAround(event, leftToDock: leftToDock, shouldWrap: shouldWrap)
+        }
         switch event.phase {
         case .began:
             if leftToDock {
@@ -178,10 +191,61 @@ public struct SwipeInterceptor: Sendable {
         isTracking && decision == .intercepted ? .drop : .pass
     }
 
+    private mutating func handleListenOnlyWrapAround(_ event: DockSwipeEvent, leftToDock: Bool,
+                                                   shouldWrap: (Direction) -> Bool) -> SwipeVerdict {
+        switch event.phase {
+        case .began:
+            if leftToDock {
+                finishTracking()
+                decision = .native
+                return .pass
+            }
+            eligibleLeftAtStart = shouldWrap(.left)
+            eligibleRightAtStart = shouldWrap(.right)
+            lastChangedDirection = nil
+            isTracking = true
+            hasSwitched = false
+            decision = (eligibleLeftAtStart || eligibleRightAtStart) ? .undecided : .native
+            return .pass
+
+        case .changed:
+            guard isTracking, decision != .native else { return .pass }
+            if let direction = Self.direction(for: event.progress) {
+                lastChangedDirection = direction
+            }
+            return .pass
+
+        case .ended:
+            guard isTracking else { return .pass }
+            defer { finishTracking() }
+            guard decision != .native else { return .pass }
+            let velocityDirection = Self.direction(for: event.velocity)
+            if let velocityDirection, let lastChangedDirection, velocityDirection != lastChangedDirection {
+                return .pass
+            }
+            let progressDirection = Self.direction(for: event.progress) ?? lastChangedDirection
+            guard let direction = velocityDirection ?? progressDirection else { return .pass }
+            let eligibleAtStart = direction == .left ? eligibleLeftAtStart : eligibleRightAtStart
+            guard eligibleAtStart, shouldWrap(direction) else { return .pass }
+            return SwipeVerdict(.pass, switchDirection: direction)
+
+        case .cancelled:
+            guard isTracking else { return .pass }
+            finishTracking()
+            return .pass
+
+        case .mayBegin, nil:
+            return .pass
+        }
+    }
+
     private mutating func finishTracking() {
         isTracking = false
         decision = .undecided
         hasSwitched = false
+        eligibleLeftAtStart = false
+        eligibleRightAtStart = false
+        lastChangedDirection = nil
     }
 }
 

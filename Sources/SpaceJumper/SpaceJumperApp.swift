@@ -77,7 +77,7 @@ private struct MenuContent: View {
         if accessMissing, model.spaceSwitchingUnavailableReason == nil {
             // One row in place of the model's long permission message; it
             // opens the pane where the access is granted.
-            Button("Review Space Access…") { model.openAccessibilitySettings() }
+            Button("Review Space Access…") { model.reviewSpaceAccess() }
         } else if let message = model.attentionMessage {
             Text(message)
                 .menuText(lines: 2)

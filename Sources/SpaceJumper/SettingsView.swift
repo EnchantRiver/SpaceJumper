@@ -159,22 +159,22 @@ private struct SpacesPane: View {
 
             Section {
                 if model.usesMissionControlFallback {
-                    Label("This macOS build switches SpaceJumper hotkeys through Mission Control. Normal trackpad swipes stay native; Wrap around enables both edge swipes through Mission Control, which needs Accessibility access.", systemImage: "info.circle")
+                    Label("This macOS build switches SpaceJumper hotkeys through Mission Control. Normal trackpad swipes stay native; Wrap around adds both edge swipes, which SpaceJumper reads with a listen-only tap: Input Monitoring access, not Accessibility.", systemImage: "info.circle")
                         .foregroundStyle(.secondary)
                     if model.missionControlNeedsAccess {
-                        Label("SpaceJumper needs Accessibility access to switch Spaces through Mission Control. Its Space-switching shortcuts are paused until access is granted.", systemImage: "exclamationmark.triangle")
+                        Label("SpaceJumper needs access to WindowManager to switch Spaces through Mission Control. Its Space-switching shortcuts are paused until access is granted.", systemImage: "exclamationmark.triangle")
                         // Where to grant it, naming only the entries
                         // SpaceJumper reads; no broader access is asked for.
                         if #available(macOS 27.3, *) {
-                            Text("System Settings → Privacy & Security → System & App Protection Override: select SpaceJumper Local, then choose WindowManager if offered. Ask Again requests access to WindowManager for Mission Control.")
+                            Text("System Settings → Privacy & Security → System & App Protection Override: choose SpaceJumper Local, then Choose Apps → WindowManager if it is offered (Find WindowManager… reveals it in the Finder). Cancel any warning about giving full control over other apps.")
                                 .foregroundStyle(.secondary)
                         } else {
-                            Text("System Settings → Privacy & Security → Accessibility: allow SpaceJumper Local.")
+                            Text("System Settings → Privacy & Security → Accessibility: allow SpaceJumper Local and WindowManager.")
                                 .foregroundStyle(.secondary)
                         }
                         HStack {
                             Button(fallbackAccessTitle) { model.openAccessibilitySettings() }
-                            Button("Ask Again") { model.requestAccessibilityPermission() }
+                            Button("Find WindowManager…") { model.revealWindowManager() }
                         }
                     }
                 } else if model.spaceSwitchingUnavailableReason != nil {
@@ -202,10 +202,20 @@ private struct SpacesPane: View {
                     }
                 }
                 if model.swipesNeedAccess {
-                    Label("SpaceJumper needs Accessibility access to intercept swipes.", systemImage: "exclamationmark.triangle")
-                    HStack {
-                        Button("Open Accessibility Settings…") { model.openAccessibilitySettings() }
-                        Button("Ask Again") { model.requestAccessibilityPermission() }
+                    if model.usesMissionControlFallback {
+                        // Listen-only: the tap reads the edge gesture and hands
+                        // every other swipe back to macOS untouched, so the
+                        // permission macOS asks for is Input Monitoring.
+                        Label("Wrap around reads the edge swipes with a listen-only tap: SpaceJumper watches only for a swipe at the first or last Space, and every other swipe stays native to macOS.", systemImage: "exclamationmark.triangle")
+                        Text("This needs Input Monitoring access, not Accessibility: System Settings → Privacy & Security → Input Monitoring, allow SpaceJumper Local.")
+                            .foregroundStyle(.secondary)
+                        Button("Request Input Monitoring…") { model.requestSwipeMonitoring() }
+                    } else {
+                        Label("SpaceJumper needs Accessibility access to intercept swipes.", systemImage: "exclamationmark.triangle")
+                        HStack {
+                            Button("Open Accessibility Settings…") { model.openAccessibilitySettings() }
+                            Button("Ask Again") { model.requestAccessibilityPermission() }
+                        }
                     }
                 }
             } header: {

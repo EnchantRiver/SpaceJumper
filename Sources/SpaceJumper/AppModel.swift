@@ -745,10 +745,14 @@ final class AppModel: ObservableObject {
         if spaceSwitchingUnavailableReason != nil { return "SpaceJumper cannot switch Spaces; native macOS controls pass through." }
         if missionControlNeedsAccess {
             return wrapsAround
-                ? "Mission Control switching and wrap-around swipes need Accessibility access; see Settings."
+                ? "Mission Control switching needs Accessibility access and wrap-around swipes need Input Monitoring; see Settings."
                 : "Mission Control switching needs Accessibility access; see Settings."
         }
-        if swipesNeedAccess { return "Swipes need Accessibility access; see Settings." }
+        if swipesNeedAccess {
+            return usesMissionControlFallback
+                ? "Wrap-around swipes need Input Monitoring access; see Settings."
+                : "Swipes need Accessibility access; see Settings."
+        }
         if switchesOnActivation, inputNeedsAccess { return "⌘Tab needs Accessibility access; see Settings." }
         if forceTapNeedsAccess { return "A shortcut forced to take priority needs Accessibility access; see Settings." }
         if !clashes.isEmpty { return "Some shortcuts conflict; see Settings." }
@@ -762,7 +766,9 @@ final class AppModel: ObservableObject {
     /// refreshes never show the system's Accessibility prompt.
     func requestAccessibilityPermission() {
         if usesMissionControlFallback {
-            MissionControlSpaceSwitcher.requestAccessibilityPermission()
+            if !MissionControlSpaceSwitcher.requestAccessibilityPermission() {
+                openAccessibilitySettings()
+            }
         } else {
             GestureTap.requestAccessibilityPermission()
         }
@@ -772,10 +778,41 @@ final class AppModel: ObservableObject {
     }
 
     func openAccessibilitySettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-            NSWorkspace.shared.open(url)
-        }
+        openSystemSettings("com.apple.preference.security?Privacy_Accessibility")
         refreshMissionControlAccess()
+    }
+
+    func openListenEventSettings() {
+        openSystemSettings("com.apple.preference.security?Privacy_ListenEvent")
+    }
+
+    /// Reveals WindowManager.app in Finder so the user can select it in
+    /// macOS's per-app Accessibility picker.
+    func revealWindowManager() {
+        NSWorkspace.shared.activateFileViewerSelecting([
+            URL(fileURLWithPath: "/System/Library/CoreServices/WindowManager.app")
+        ])
+    }
+
+    /// Opens Accessibility settings when WindowManager access is missing, or
+    /// Input Monitoring settings when the fallback wrap-around swipe tap fails.
+    func reviewSpaceAccess() {
+        if !MissionControlSpaceSwitcher.hasAccessibilityPermission {
+            openAccessibilitySettings()
+        } else if usesMissionControlFallback, swipesNeedAccess || (wrapsAround && !gestureTap.isRunning) {
+            openListenEventSettings()
+        } else {
+            openAccessibilitySettings()
+        }
+    }
+
+    /// Called only by an explicit user action in Settings; startup and
+    /// preference refreshes never call `CGRequestListenEventAccess()`.
+    func requestSwipeMonitoring() {
+        if !CGRequestListenEventAccess() {
+            openListenEventSettings()
+        }
+        updateGestureTap()
     }
 
     func setOpensAtLogin(_ enabled: Bool) {
@@ -966,7 +1003,9 @@ final class AppModel: ObservableObject {
     /// and the recent log are added by `DiagnosticsCopier`.
     func diagnostics() -> Diagnostics {
         var d = Diagnostics()
-        d.accessibilityGranted = GestureTap.hasAccessibilityPermission
+        d.accessibilityGranted = usesMissionControlFallback
+            ? MissionControlSpaceSwitcher.hasAccessibilityPermission
+            : GestureTap.hasAccessibilityPermission
         d.skyLightError = loadError
         d.spaceSwitchingError = switcher?.spaceSwitchingUnavailableReason ?? loadError
         d.usesMissionControlFallback = switcher?.usesMissionControlFallback ?? false
@@ -977,17 +1016,22 @@ final class AppModel: ObservableObject {
             : "\(animationMilliseconds) ms, \(macOSSettings.transition(followingReduceMotion: followsReduceMotion) == .crossFade ? "cross-fade (Reduce motion on)" : "slide")"
         d.settings = [
             .init("Native Space input", usesMissionControlFallback
-                  ? "Mission Control AX fallback for hotkeys and wrap edges; ordinary trackpad swipes stay native"
+                  ? "Mission Control AX fallback for hotkeys and listen-only wrap edges; ordinary trackpad swipes stay native"
                   : spaceSwitchingUnavailableReason == nil
                     ? "SpaceJumper controls active"
                     : "SpaceJumper interception disabled; native macOS input passes through"),
+            .init("WindowManager Accessibility", MissionControlSpaceSwitcher.hasAccessibilityPermission ? "granted" : "NOT granted"),
+            .init("Input monitoring", CGPreflightListenEventAccess() ? "granted" : "NOT granted"),
+            .init("Swipe tap active", gestureTap.isRunning
+                  ? (usesMissionControlFallback ? "active (listen-only)" : "active")
+                  : "inactive"),
             .init("Modifier keys", KeyCombination.symbols(spaceModifiers)),
             .init("Move between Spaces", arrowKeysEnabled ? "on" : "off"),
             .init("Go to a Space by number", desktopKeysEnabled ? "on" : "off"),
             .init("Numbering", spaceNumbering.title),
             .init("Trackpad swipes", usesMissionControlFallback
                   ? wrapsAround
-                    ? "native except wrap edges; wrap tap \(gestureTap.isRunning ? "on" : swipesNeedAccess ? "off (needs Accessibility)" : "off")"
+                    ? "native except listen-only wrap edges; wrap tap \(gestureTap.isRunning ? "active" : swipesNeedAccess ? "off (needs Input Monitoring)" : "off")"
                     : "native macOS; no wrap tap"
                   : swipesEnabled ? "on" : "off"),
             .init("Wrap around", wrapsAround ? "on" : "off"),
@@ -1036,9 +1080,10 @@ final class AppModel: ObservableObject {
     }
 
     /// Starts or stops the gesture tap to match the setting and permission.
-    /// On the Mission Control fallback it watches only for edge-wrap swipes;
-    /// all other swipes pass through to the Dock unchanged. Missing access is
-    /// reported in Settings and retried in the background, without prompting.
+    /// On the Mission Control fallback it uses a listen-only tap for
+    /// edge-wrap swipes; ordinary swipes pass through to the Dock unchanged.
+    /// Missing access is reported in Settings and retried in the background,
+    /// without prompting.
     private func updateGestureTap() {
         let wrapOnlySwipes = usesMissionControlFallback && wrapsAround
         let shouldIntercept = usesMissionControlFallback
@@ -1050,11 +1095,11 @@ final class AppModel: ObservableObject {
             swipesNeedAccess = false
             return
         }
-        // On Mission Control fallback, try regular public CGEvent.tapCreate once
-        // WindowManager is authorized rather than pre-requiring all-app access;
-        // if the OS refuses the tap, surface it as unavailable without broad prompts.
+        // On Mission Control fallback, wait for WindowManager AX and
+        // non-prompting Input Monitoring preflight rather than requiring
+        // global AX or triggering an automatic permission prompt.
         let canAttemptTap = usesMissionControlFallback
-            ? MissionControlSpaceSwitcher.hasAccessibilityPermission
+            ? (MissionControlSpaceSwitcher.hasAccessibilityPermission && CGPreflightListenEventAccess())
             : GestureTap.hasAccessibilityPermission
         if canAttemptTap,
            gestureTap.start(preservingNativeSwipes: wrapOnlySwipes) {
@@ -1066,7 +1111,7 @@ final class AppModel: ObservableObject {
         // When Mission Control switching itself is still waiting on AX access,
         // it already reports the Accessibility requirement; once WindowManager
         // access is granted (e.g. scoped per-app), a failed wrap tap needs its
-        // own Accessibility warning and retry timer.
+        // own Input Monitoring warning and retry timer.
         if usesMissionControlFallback, !MissionControlSpaceSwitcher.hasAccessibilityPermission {
             stopWaitingForAccess()
             swipesNeedAccess = false

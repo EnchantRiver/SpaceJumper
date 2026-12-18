@@ -34,16 +34,17 @@ public final class MissionControlSpaceSwitcher {
         return AXIsProcessTrusted()
     }
 
-    public static func requestAccessibilityPermission() {
+    @discardableResult
+    public static func requestAccessibilityPermission() -> Bool {
         let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
         if let targetOption = targetBundleIdentifierOption {
             _ = AXIsProcessTrustedWithOptions([
                 prompt: true,
                 targetOption as String: windowManagerBundleIdentifier
             ] as CFDictionary)
-            return
+            return true
         }
-        _ = AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
+        return false
     }
 
     public init() {}

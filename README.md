@@ -243,9 +243,13 @@ To report a security problem privately, see [SECURITY.md](SECURITY.md).
   system `⌃1`–`⌃9` shortcuts (**Keyboard → Keyboard Shortcuts → Mission Control
   → Switch to Desktop N**); this requires event-posting access
   (`CGPreflightPostEventAccess`), plus Input Monitoring (`Privacy_ListenEvent`)
-  for swipe wraps, makes no automatic system settings changes, and never requests
-  broad access. If event posting is not allowed, only manual native keys work
-  and automatic wrap cannot be promised.
+  for swipe wraps, and makes no automatic system settings changes or automatic
+  permission prompts. If event posting is missing, Settings offers
+  **Request Event Posting…** to call `CGRequestPostEventAccess()` only on
+  explicit user action; note that the OS may present broad permissions in that
+  prompt, so cancel it if that is unacceptable. If event posting remains denied,
+  Settings shows manual help, only manual native keys work, and automatic wrap
+  cannot be promised.
 - Instant trackpad swipes on the direct switching path need full Accessibility
   access (System & App Protection Override on macOS 27.3 and later):
   SpaceJumper reads the swipe events before the Dock, drops them and switches
@@ -471,11 +475,14 @@ combinations remain untouched. However, macOS 27.3 can still reject
 users can opt into **Settings → Spaces → Use macOS desktop shortcuts** in the
 GUI: for non-fullscreen targets on a single display, SpaceJumper posts existing
 enabled system `⌃1`–`⌃9` shortcuts (**Keyboard → Keyboard Shortcuts → Mission
-Control → Switch to Desktop N**), gated on `CGPreflightPostEventAccess` (and
-Input Monitoring via `Privacy_ListenEvent` for swipe wraps), without changing
-macOS settings automatically or requesting broad access. If event posting is
-not allowed, only manual native keys work and automatic wrap cannot be
-promised.
+Control → Switch to Desktop N**), checked without prompting via
+`CGPreflightPostEventAccess` (and Input Monitoring via `Privacy_ListenEvent`
+for swipe wraps), without changing macOS settings automatically or prompting
+at startup. When event posting is missing, **Request Event Posting…** calls
+`CGRequestPostEventAccess()` only on explicit user action; the OS may present
+broad permissions in that prompt—cancel if unacceptable. If event posting is
+still denied, Settings shows manual help, only manual native keys work, and
+automatic wrap cannot be promised.
 Native swipe behavior still depends on the user's Trackpad settings. Other
 macOS builds keep the existing direct SkyLight path. Synthetic Dock-swipe
 events are not used: the old field-based recipe no longer works on macOS 27, and

@@ -45,6 +45,20 @@ private struct SpacesPane: View {
                             Spacer()
                             Button("Keyboard Shortcuts…") { model.openNativeShortcutSettings() }
                         }
+                        if !model.nativePostingAllowed {
+                            if model.nativePostingRequestAttempted {
+                                // Denied: point back to the keys themselves, and
+                                // keep the request button away so macOS is not
+                                // asked again.
+                                Label("macOS did not allow SpaceJumper to post the keys. Pressing ⌃1 … 9 by hand still switches Spaces, since macOS handles those keys itself.",
+                                      systemImage: "exclamationmark.triangle")
+                            } else {
+                                Label("Posting a key can make macOS ask for control over other apps as well. Cancel the request if you are not comfortable with it.",
+                                      systemImage: "exclamationmark.triangle")
+                                    .foregroundStyle(.secondary)
+                                Button("Request Event Posting…") { model.requestNativePostingAccess() }
+                            }
+                        }
                     }
                 } header: {
                     Text("Desktop shortcuts")

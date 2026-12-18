@@ -72,6 +72,7 @@ final class AppModel: ObservableObject {
         didSet {
             UserDefaults.standard.set(useNativeDesktopShortcuts, forKey: Key.useNativeDesktopShortcuts)
             switcher?.usesNativeDesktopShortcuts = useNativeDesktopShortcuts
+            refreshNativePostingAccess()
             refreshMissionControlAccess()
             registerHotKeys()
             updateGestureTap()
@@ -225,7 +226,8 @@ final class AppModel: ObservableObject {
     var spaceSwitchingUnavailableReason: String? { switcher?.spaceSwitchingUnavailableReason ?? loadError }
     var usesMissionControlFallback: Bool { switcher?.usesMissionControlFallback ?? false }
     private var usesNativeDesktopBackend: Bool { usesMissionControlFallback && useNativeDesktopShortcuts }
-    var nativePostingAllowed: Bool { CGPreflightPostEventAccess() }
+    @Published private(set) var nativePostingAllowed = CGPreflightPostEventAccess()
+    @Published private(set) var nativePostingRequestAttempted = false
     var nativeShortcutStatus: String {
         let numbers = NativeDesktopShortcut.availableNumbers().sorted()
         let numbersText = numbers.isEmpty
@@ -370,6 +372,7 @@ final class AppModel: ObservableObject {
         ) { [weak self] notification in
             let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
             MainActor.assumeIsolated {
+                self?.refreshNativePostingAccess()
                 self?.refreshMissionControlAccess()
                 self?.applicationDidActivate(app)
                 self?.followMenuBarDisplay()
@@ -398,6 +401,7 @@ final class AppModel: ObservableObject {
                     self.spaceChanges.resynchronize(current)
                     self.pointerFollower.spacesResynchronized(current)
                 }
+                self?.refreshNativePostingAccess()
                 self?.refreshMissionControlAccess()
                 self?.updateGestureTap()
                 self?.refreshClashes()
@@ -851,6 +855,23 @@ final class AppModel: ObservableObject {
             openListenEventSettings()
         }
         updateGestureTap()
+    }
+
+    /// Called only by an explicit user action in Settings; startup, toggles,
+    /// and periodic refreshes never call `CGRequestPostEventAccess()`.
+    func requestNativePostingAccess() {
+        refreshNativePostingAccess()
+        guard usesNativeDesktopBackend, !nativePostingAllowed else { return }
+        nativePostingRequestAttempted = true
+        _ = CGRequestPostEventAccess()
+        refreshNativePostingAccess()
+    }
+
+    private func refreshNativePostingAccess() {
+        let allowed = CGPreflightPostEventAccess()
+        if nativePostingAllowed != allowed {
+            nativePostingAllowed = allowed
+        }
     }
 
     func setOpensAtLogin(_ enabled: Bool) {

@@ -43,6 +43,10 @@ public final class SpaceSwitcher {
     /// The GUI sets this to keep Mission Control AX work off its main thread.
     /// Command-line calls stay synchronous so their result can be verified.
     public var missionControlSwitchesAsynchronously = false
+    /// When true and `usesMissionControlFallback` is active, switches Spaces
+    /// using macOS's native Ctrl+number desktop shortcuts instead of Mission
+    /// Control's AX tree.
+    public var usesNativeDesktopShortcuts = false
     /// Called on the main queue after an asynchronous Mission Control switch.
     public var onMissionControlSwitchCompleted: ((UInt64, String?) -> Void)?
     /// The most recent synchronous or asynchronous switch failure, if any.
@@ -201,17 +205,20 @@ public final class SpaceSwitcher {
         let input = userInput()
 
         if server.usesMissionControlFallback {
+            let useNative = usesNativeDesktopShortcuts
             if missionControlSwitchesAsynchronously {
                 missionControlRequestID &+= 1
                 let requestID = missionControlRequestID
                 missionControlPending = (display.identifier, space)
                 missionControlQueue.async { [server, weak self] in
-                    let error = server.switchSpaceViaMissionControl(space, on: display)
+                    let error = useNative
+                        ? server.switchSpaceViaNativeDesktopShortcut(space, on: display)
+                        : server.switchSpaceViaMissionControl(space, on: display)
                     DispatchQueue.main.async { [weak self] in
                         guard let self else { return }
                         if let error {
                             self.lastSpaceSwitchingError = error
-                            log.error("Mission Control switch to Space \(space, privacy: .public) failed: \(error, privacy: .public)")
+                            log.error("\(useNative ? "Native desktop shortcut" : "Mission Control", privacy: .public) switch to Space \(space, privacy: .public) failed: \(error, privacy: .public)")
                             if self.missionControlRequestID == requestID {
                                 self.missionControlPending = nil
                                 self.pending = nil
@@ -231,9 +238,12 @@ public final class SpaceSwitcher {
                 return true
             }
 
-            if let error = server.switchSpaceViaMissionControl(space, on: display) {
+            let error = useNative
+                ? server.switchSpaceViaNativeDesktopShortcut(space, on: display)
+                : server.switchSpaceViaMissionControl(space, on: display)
+            if let error {
                 lastSpaceSwitchingError = error
-                log.error("Mission Control switch to Space \(space, privacy: .public) failed: \(error, privacy: .public)")
+                log.error("\(useNative ? "Native desktop shortcut" : "Mission Control", privacy: .public) switch to Space \(space, privacy: .public) failed: \(error, privacy: .public)")
                 return false
             }
             history.note(current, on: display.identifier, input: input)

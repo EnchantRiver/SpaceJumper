@@ -43,6 +43,7 @@ final class AppModel: ObservableObject {
         /// Not in Settings: `defaults write io.alberti42.SpaceJumper
         /// menuBarHideDelayMilliseconds -int N`. Read every 5 s.
         static let menuBarHideDelay = "menuBarHideDelayMilliseconds"
+        static let useNativeDesktopShortcuts = "useNativeDesktopShortcuts"
     }
 
     /// Menu-bar text: the Space's number, or "F" on a full-screen Space when
@@ -65,6 +66,17 @@ final class AppModel: ObservableObject {
     @Published private(set) var swipesNeedAccess = false
     /// Mission Control is the active switching path, but its AX controls are unavailable without Accessibility access.
     @Published private(set) var missionControlNeedsAccess = false
+    /// Use macOS's native Ctrl+number desktop shortcuts instead of Mission
+    /// Control's AX tree when the Mission Control fallback is active; off by default.
+    @Published var useNativeDesktopShortcuts: Bool {
+        didSet {
+            UserDefaults.standard.set(useNativeDesktopShortcuts, forKey: Key.useNativeDesktopShortcuts)
+            switcher?.usesNativeDesktopShortcuts = useNativeDesktopShortcuts
+            refreshMissionControlAccess()
+            registerHotKeys()
+            updateGestureTap()
+        }
+    }
     /// The macOS settings the Settings window reports.
     @Published private(set) var macOSSettings = MacOSSettings()
 
@@ -212,6 +224,16 @@ final class AppModel: ObservableObject {
     private let switcher: SpaceSwitcher?
     var spaceSwitchingUnavailableReason: String? { switcher?.spaceSwitchingUnavailableReason ?? loadError }
     var usesMissionControlFallback: Bool { switcher?.usesMissionControlFallback ?? false }
+    private var usesNativeDesktopBackend: Bool { usesMissionControlFallback && useNativeDesktopShortcuts }
+    var nativePostingAllowed: Bool { CGPreflightPostEventAccess() }
+    var nativeShortcutStatus: String {
+        let numbers = NativeDesktopShortcut.availableNumbers().sorted()
+        let numbersText = numbers.isEmpty
+            ? "none enabled"
+            : numbers.map { "⌃\($0)" }.joined(separator: ", ")
+        let postText = nativePostingAllowed ? "allowed" : "not allowed"
+        return "System desktop shortcuts: \(numbersText); event posting: \(postText)"
+    }
     private var menuBarRevealer: MenuBarRevealer?
     private let hotKeys = HotKeyCenter()
     private let prober = ShortcutProber()
@@ -255,7 +277,9 @@ final class AppModel: ObservableObject {
                                      Key.animationDuration: 0, Key.followsReduceMotion: true,
                                      Key.menuBarShowsSpaceName: false, Key.menuBarUnderlinesActiveDisplay: true,
                                      Key.menuBarRevealsSooner: false,
-                                     Key.menuBarRevealWait: 0])
+                                     Key.menuBarRevealWait: 0,
+                                     Key.useNativeDesktopShortcuts: false])
+        useNativeDesktopShortcuts = defaults.bool(forKey: Key.useNativeDesktopShortcuts)
         spaceModifiers = SpaceModifiers.stored(modifiers: defaults.object(forKey: Key.spaceModifiers) as? Int,
                                                legacyPrefix: defaults.string(forKey: Key.modifierPrefix))
         arrowKeysEnabled = defaults.bool(forKey: Key.arrowKeys)
@@ -295,6 +319,7 @@ final class AppModel: ObservableObject {
             switcher?.animationDuration = Double(animationMilliseconds) / 1000
             switcher?.userInput = { [inputTap] in inputTap.isRunning ? inputTap.clicksAndKeys : nil }
             switcher?.missionControlSwitchesAsynchronously = true
+            switcher?.usesNativeDesktopShortcuts = useNativeDesktopShortcuts
             switcher?.onMissionControlSwitchCompleted = { [weak self] _, _ in
                 MainActor.assumeIsolated { self?.refresh() }
             }
@@ -724,17 +749,30 @@ final class AppModel: ObservableObject {
         Set(switcher?.displays().map(\.current) ?? [])
     }
 
+    private static let desktopDigitKeyCodes: Set<Int> = [
+        kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5,
+        kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9
+    ]
+
+    private static func isSystemControlNumber(_ binding: HotKeyBinding) -> Bool {
+        binding.modifiers == controlKey && desktopDigitKeyCodes.contains(binding.keyCode)
+    }
+
     /// The shortcuts registered with `RegisterEventHotKey`.
     private var hotKeyBindings: [HotKeyBinding] {
-        HotKeyBinding.enabled(modifiers: spaceModifiers, arrowKeys: arrowKeysEnabled, desktopKeys: desktopKeysEnabled)
+        let all = HotKeyBinding.enabled(modifiers: spaceModifiers, arrowKeys: arrowKeysEnabled, desktopKeys: desktopKeysEnabled)
             + HotKeyBinding.previousSpace(previousSpaceShortcut, registration: .hotKey, keyCode: KeyboardLayout.keyCode(for:))
             + HotKeyBinding.appKeys(appShortcuts, registration: .hotKey, keyCode: KeyboardLayout.keyCode(for:))
+        guard usesNativeDesktopBackend else { return all }
+        return all.filter { !Self.isSystemControlNumber($0) }
     }
 
     /// The recorded shortcuts forced to take priority, for the force tap.
     private var tappedBindings: [HotKeyBinding] {
-        HotKeyBinding.previousSpace(previousSpaceShortcut, registration: .tap, keyCode: KeyboardLayout.keyCode(for:))
+        let all = HotKeyBinding.previousSpace(previousSpaceShortcut, registration: .tap, keyCode: KeyboardLayout.keyCode(for:))
             + HotKeyBinding.appKeys(appShortcuts, registration: .tap, keyCode: KeyboardLayout.keyCode(for:))
+        guard usesNativeDesktopBackend else { return all }
+        return all.filter { !Self.isSystemControlNumber($0) }
     }
 
     /// The shortcuts in use, as the Settings window lists them.
@@ -797,7 +835,7 @@ final class AppModel: ObservableObject {
     /// Opens Accessibility settings when WindowManager access is missing, or
     /// Input Monitoring settings when the fallback wrap-around swipe tap fails.
     func reviewSpaceAccess() {
-        if !MissionControlSpaceSwitcher.hasAccessibilityPermission {
+        if !useNativeDesktopShortcuts, !MissionControlSpaceSwitcher.hasAccessibilityPermission {
             openAccessibilitySettings()
         } else if usesMissionControlFallback, swipesNeedAccess || (wrapsAround && !gestureTap.isRunning) {
             openListenEventSettings()
@@ -1004,7 +1042,7 @@ final class AppModel: ObservableObject {
     func diagnostics() -> Diagnostics {
         var d = Diagnostics()
         d.accessibilityGranted = usesMissionControlFallback
-            ? MissionControlSpaceSwitcher.hasAccessibilityPermission
+            ? (useNativeDesktopShortcuts ? nativePostingAllowed : MissionControlSpaceSwitcher.hasAccessibilityPermission)
             : GestureTap.hasAccessibilityPermission
         d.skyLightError = loadError
         d.spaceSwitchingError = switcher?.spaceSwitchingUnavailableReason ?? loadError
@@ -1016,7 +1054,9 @@ final class AppModel: ObservableObject {
             : "\(animationMilliseconds) ms, \(macOSSettings.transition(followingReduceMotion: followsReduceMotion) == .crossFade ? "cross-fade (Reduce motion on)" : "slide")"
         d.settings = [
             .init("Native Space input", usesMissionControlFallback
-                  ? "Mission Control AX fallback for hotkeys and listen-only wrap edges; ordinary trackpad swipes stay native"
+                  ? (useNativeDesktopShortcuts
+                     ? "Native Ctrl+number desktop shortcuts (\(nativeShortcutStatus)) and listen-only wrap edges; ordinary trackpad swipes stay native"
+                     : "Mission Control AX fallback for hotkeys and listen-only wrap edges; ordinary trackpad swipes stay native")
                   : spaceSwitchingUnavailableReason == nil
                     ? "SpaceJumper controls active"
                     : "SpaceJumper interception disabled; native macOS input passes through"),
@@ -1079,6 +1119,10 @@ final class AppModel: ObservableObject {
         }
     }
 
+    func openNativeShortcutSettings() {
+        openKeyboardShortcutsSettings()
+    }
+
     /// Starts or stops the gesture tap to match the setting and permission.
     /// On the Mission Control fallback it uses a listen-only tap for
     /// edge-wrap swipes; ordinary swipes pass through to the Dock unchanged.
@@ -1099,7 +1143,7 @@ final class AppModel: ObservableObject {
         // non-prompting Input Monitoring preflight rather than requiring
         // global AX or triggering an automatic permission prompt.
         let canAttemptTap = usesMissionControlFallback
-            ? (MissionControlSpaceSwitcher.hasAccessibilityPermission && CGPreflightListenEventAccess())
+            ? ((useNativeDesktopShortcuts || MissionControlSpaceSwitcher.hasAccessibilityPermission) && CGPreflightListenEventAccess())
             : GestureTap.hasAccessibilityPermission
         if canAttemptTap,
            gestureTap.start(preservingNativeSwipes: wrapOnlySwipes) {
@@ -1112,7 +1156,7 @@ final class AppModel: ObservableObject {
         // it already reports the Accessibility requirement; once WindowManager
         // access is granted (e.g. scoped per-app), a failed wrap tap needs its
         // own Input Monitoring warning and retry timer.
-        if usesMissionControlFallback, !MissionControlSpaceSwitcher.hasAccessibilityPermission {
+        if usesMissionControlFallback, !useNativeDesktopShortcuts, !MissionControlSpaceSwitcher.hasAccessibilityPermission {
             stopWaitingForAccess()
             swipesNeedAccess = false
             return
@@ -1136,7 +1180,9 @@ final class AppModel: ObservableObject {
     /// field records or a shortcut is checked.
     private func registerHotKeys() {
         hotKeys.unregisterAll()
-        let needsMissionControlAccess = usesMissionControlFallback && !MissionControlSpaceSwitcher.hasAccessibilityPermission
+        let needsMissionControlAccess = usesMissionControlFallback
+            && !useNativeDesktopShortcuts
+            && !MissionControlSpaceSwitcher.hasAccessibilityPermission
         if missionControlNeedsAccess != needsMissionControlAccess {
             missionControlNeedsAccess = needsMissionControlAccess
         }
@@ -1168,7 +1214,7 @@ final class AppModel: ObservableObject {
     /// Runs the force tap while a shortcut is to be taken from another app
     /// and Accessibility access is granted. Called again every 5 s.
     private func refreshMissionControlAccess() {
-        let needsAccess = usesMissionControlFallback && spaceSwitchingUnavailableReason == nil
+        let needsAccess = usesMissionControlFallback && !useNativeDesktopShortcuts && spaceSwitchingUnavailableReason == nil
             && !MissionControlSpaceSwitcher.hasAccessibilityPermission
         guard needsAccess != missionControlNeedsAccess else { return }
         missionControlNeedsAccess = needsAccess
@@ -1191,7 +1237,8 @@ final class AppModel: ObservableObject {
 
     private func perform(_ binding: HotKeyBinding) {
         guard let switcher else { return }
-        guard !usesMissionControlFallback || MissionControlSpaceSwitcher.hasAccessibilityPermission else {
+        guard !usesNativeDesktopBackend || !Self.isSystemControlNumber(binding) else { return }
+        guard !usesMissionControlFallback || useNativeDesktopShortcuts || MissionControlSpaceSwitcher.hasAccessibilityPermission else {
             refreshMissionControlAccess()
             return
         }

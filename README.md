@@ -147,7 +147,12 @@ choose how long the slide takes.
   Space to the first and back. When macOS requires the Mission Control
   fallback, SpaceJumper observes edge swipes in listen-only mode (requiring
   Input Monitoring) and wraps through Mission Control without blocking the
-  native event; ordinary swipes keep macOS's native animation.
+  native event; ordinary swipes keep macOS's native animation. If macOS 27.3
+  rejects `WindowManager` Accessibility despite a scoped grant, the opt-in
+  **Settings → Spaces → Use macOS desktop shortcuts** option can route
+  single-display, non-fullscreen switches and wraps through existing enabled
+  `⌃1`–`⌃9` (*Switch to Desktop N*) shortcuts when event posting
+  (`CGPreflightPostEventAccess`) is allowed.
 - **Hidden menu bar** (Settings → macOS → Menu Bar): choose macOS's
   "Automatically hide and show the menu bar", and, with "Show the menu bar
   sooner" (off by default), the hidden menu bar slides in when the pointer
@@ -192,11 +197,18 @@ open build/SpaceJumper.app
 1. On macOS 27.3 or later, open System Settings → Privacy & Security →
    System & App Protection Override. Select **SpaceJumper Local**, then
    **Choose Apps** and `/System/Library/CoreServices/WindowManager.app` if offered.
-   Cancel any full override prompt. If this target is unavailable, the scoped
-   fallback cannot be enabled. Earlier versions use the Accessibility pane.
-   Wrap-around swipes on the Mission Control
-   fallback also require Input Monitoring (`Privacy_ListenEvent`). See
-   [Permissions and privacy](#permissions-and-privacy).
+   Cancel any full override prompt. Even with a scoped UI grant, macOS 27.3
+   can still reject `WindowManager` Accessibility (and if the target is
+   unavailable, the scoped `WindowManager` fallback cannot be enabled). In that
+   case, you can opt into **Settings → Spaces → Use macOS desktop shortcuts**
+   to switch non-fullscreen desktops on one display using existing enabled
+   `⌃1`–`⌃9` (*Switch to Desktop N*) shortcuts (requires event posting via
+   `CGPreflightPostEventAccess`, plus Input Monitoring via
+   `Privacy_ListenEvent` for wrap-around swipes; if event posting is not
+   allowed, only manual native keys work and automatic wrap cannot be promised).
+   Earlier versions use the Accessibility pane. Wrap-around swipes on the
+   Mission Control fallback also require Input Monitoring
+   (`Privacy_ListenEvent`). See [Permissions and privacy](#permissions-and-privacy).
 2. This fork has a different bundle identifier from upstream SpaceJumper, so
    macOS treats it as a separate app. Grant Accessibility permission to
    **SpaceJumper Local** even if you already granted it to SpaceJumper.
@@ -219,11 +231,21 @@ To report a security problem privately, see [SECURITY.md](SECURITY.md).
   **Ask Again** is used on the fallback path, it requests `WindowManager`
   access if the targeted option is available, or opens
   `Privacy_Accessibility` in System Settings instead of prompting for
-  all-application access if the target key is unavailable. For manual setup in
+  all-application access if the target key is unavailable. On macOS 27.3,
+  `WindowManager` Accessibility can still be rejected despite a scoped UI grant.
+  For manual setup in
   System Settings → Privacy & Security → System & App Protection Override, choose apps where
   Apple offers per-app selection and pick
   `/System/Library/CoreServices/WindowManager.app`, and cancel any prompt for a
-  full all-application override.
+  full all-application override. As an alternative on the fallback path, the
+  opt-in GUI setting **Settings → Spaces → Use macOS desktop shortcuts**
+  switches non-fullscreen targets on a single display by posting existing enabled
+  system `⌃1`–`⌃9` shortcuts (**Keyboard → Keyboard Shortcuts → Mission Control
+  → Switch to Desktop N**); this requires event-posting access
+  (`CGPreflightPostEventAccess`), plus Input Monitoring (`Privacy_ListenEvent`)
+  for swipe wraps, makes no automatic system settings changes, and never requests
+  broad access. If event posting is not allowed, only manual native keys work
+  and automatic wrap cannot be promised.
 - Instant trackpad swipes on the direct switching path need full Accessibility
   access (System & App Protection Override on macOS 27.3 and later):
   SpaceJumper reads the swipe events before the Dock, drops them and switches
@@ -300,7 +322,13 @@ Common cases:
   in that direction. Turn on "Wrap around from the last Space to the first"
   to go to the other end. On macOS's Mission Control fallback, this requires
   `WindowManager` Accessibility access and Input Monitoring
-  (`Privacy_ListenEvent`); without them, macOS handles the swipe natively.
+  (`Privacy_ListenEvent`), or—if 27.3 rejects `WindowManager` despite a scoped
+  grant—the opt-in **Settings → Spaces → Use macOS desktop shortcuts** route
+  with `CGPreflightPostEventAccess`, Input Monitoring (`Privacy_ListenEvent`),
+  and enabled `⌃1`–`⌃9` (*Switch to Desktop N*) shortcuts for one-display
+  non-fullscreen targets. Without required permissions (or if event posting is
+  not allowed), macOS handles the swipe natively, only manual native keys work,
+  and automatic wrap cannot be promised.
 - **A shortcut switches with the animation, or twice.** A macOS shortcut on the
   same keys is still on. Settings → Spaces lists it under Conflicts, with a
   button to Keyboard Shortcuts. Or choose other modifier keys.
@@ -435,9 +463,19 @@ swipes and Mission Control shortcuts remain native. With Wrap around on, the
 listen-only tap observes Dock swipe events at an end Space and selects the
 opposite end through Mission Control; because it is listen-only, it cannot
 block or modify the native swipe event before the Dock sees it, so macOS still
-receives the boundary gesture while SpaceJumper wraps. The fallback does not
-synthesize keyboard events or Dock swipes, avoiding a native and SpaceJumper
-switch for one gesture; unrelated keyboard combinations remain untouched.
+receives the boundary gesture while SpaceJumper wraps. The `WindowManager`
+Mission Control fallback does not synthesize keyboard events or Dock swipes,
+avoiding a native and SpaceJumper switch for one gesture; unrelated keyboard
+combinations remain untouched. However, macOS 27.3 can still reject
+`WindowManager` Accessibility despite a scoped UI grant. When that happens,
+users can opt into **Settings → Spaces → Use macOS desktop shortcuts** in the
+GUI: for non-fullscreen targets on a single display, SpaceJumper posts existing
+enabled system `⌃1`–`⌃9` shortcuts (**Keyboard → Keyboard Shortcuts → Mission
+Control → Switch to Desktop N**), gated on `CGPreflightPostEventAccess` (and
+Input Monitoring via `Privacy_ListenEvent` for swipe wraps), without changing
+macOS settings automatically or requesting broad access. If event posting is
+not allowed, only manual native keys work and automatic wrap cannot be
+promised.
 Native swipe behavior still depends on the user's Trackpad settings. Other
 macOS builds keep the existing direct SkyLight path. Synthetic Dock-swipe
 events are not used: the old field-based recipe no longer works on macOS 27, and
@@ -647,10 +685,10 @@ build/SpaceJumper.app/Contents/MacOS/SpaceJumper --desktop 2
 
 - [InstantSpaceSwitcher](https://github.com/jurplel/InstantSpaceSwitcher) skips
   the animation by sending the Dock a trackpad swipe with a very high velocity,
-  so the Dock still makes the switch. SpaceJumper creates no events of its own:
-  it switches through WindowServer itself (see [How it works](#how-it-works)),
-  and it adds a slide of the duration you choose, the menu-bar number,
-  ⌃1 … ⌃9 and wrap-around.
+  so the Dock still makes the switch. On its direct path, SpaceJumper creates
+  no swipe events of its own: it switches through WindowServer itself (see
+  [How it works](#how-it-works)), and it adds a slide of the duration you
+  choose, the menu-bar number, ⌃1 … ⌃9 and wrap-around.
 - [yabai](https://github.com/asmvik/yabai) is a tiling window manager that
   also moves windows between Spaces and switches Spaces, partly through code it
   loads into the Dock, which requires System Integrity Protection to be partly

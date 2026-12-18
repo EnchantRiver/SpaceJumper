@@ -12,6 +12,9 @@ public protocol SpaceServer: AnyObject {
     /// Switches synchronously through Mission Control; nil means WindowServer
     /// confirmed the target and Mission Control closed.
     func switchSpaceViaMissionControl(_ space: UInt64, on display: DisplaySpaces) -> String?
+    /// Switches synchronously via macOS's native Ctrl+number desktop shortcuts;
+    /// nil means WindowServer confirmed the target Space.
+    func switchSpaceViaNativeDesktopShortcut(_ space: UInt64, on display: DisplaySpaces) -> String?
     /// The raw result of `SLSCopyManagedDisplaySpaces`.
     func managedDisplaySpaces() -> [[String: Any]]
     /// The identifier of the display with the active menu bar.
@@ -54,6 +57,9 @@ public extension SpaceServer {
     func switchSpaceViaMissionControl(_ space: UInt64, on display: DisplaySpaces) -> String? {
         "Mission Control switching is unavailable."
     }
+    func switchSpaceViaNativeDesktopShortcut(_ space: UInt64, on display: DisplaySpaces) -> String? {
+        "Native desktop shortcut switching is unavailable."
+    }
 }
 
 /// `SpaceServer` through SkyLight: direct bridged operations where supported,
@@ -82,6 +88,11 @@ public final class SkyLightServer: SpaceServer {
     public func switchSpaceViaMissionControl(_ space: UInt64, on display: DisplaySpaces) -> String? {
         guard usesMissionControlFallback else { return "The Mission Control fallback is not active on this macOS build." }
         return missionControlSwitcher.switchTo(space, on: display)
+    }
+
+    public func switchSpaceViaNativeDesktopShortcut(_ space: UInt64, on display: DisplaySpaces) -> String? {
+        guard usesMissionControlFallback else { return "The Mission Control fallback is not active on this macOS build." }
+        return NativeDesktopShortcut.switchTo(space, on: display)
     }
 
     public func managedDisplaySpaces() -> [[String: Any]] {

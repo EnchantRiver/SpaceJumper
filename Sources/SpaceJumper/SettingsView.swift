@@ -35,6 +35,25 @@ private struct SpacesPane: View {
 
     var body: some View {
         Form {
+            if model.usesMissionControlFallback {
+                Section {
+                    Toggle("Use macOS desktop shortcuts", isOn: $model.useNativeDesktopShortcuts)
+                    if model.useNativeDesktopShortcuts {
+                        HStack {
+                            Text(model.nativeShortcutStatus)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button("Keyboard Shortcuts…") { model.openNativeShortcutSettings() }
+                        }
+                    }
+                } header: {
+                    Text("Desktop shortcuts")
+                } footer: {
+                    Text("Enable Ctrl+1 … 9 for “Switch to Desktop N” in System Settings → Keyboard → Keyboard Shortcuts → Mission Control. Use one display, and leave full-screen apps out of the Spaces you jump to. SpaceJumper switches by posting that key event, which needs the Post Event permission; SpaceJumper never requests it automatically. If it is denied, pressing Ctrl+1 … 9 by hand still switches Spaces, since macOS handles those keys itself.")
+                        .foregroundStyle(.secondary)
+                        .formFooter()
+                }
+            }
             if model.spaceSwitchingUnavailableReason != nil {
                 Section {
                     Label("SpaceJumper cannot switch Spaces on this macOS build. Native swipes and system shortcuts are left to macOS.", systemImage: "exclamationmark.triangle")
@@ -159,9 +178,12 @@ private struct SpacesPane: View {
 
             Section {
                 if model.usesMissionControlFallback {
-                    Label("This macOS build switches SpaceJumper hotkeys through Mission Control. Normal trackpad swipes stay native; Wrap around adds both edge swipes, which SpaceJumper reads with a listen-only tap: Input Monitoring access, not Accessibility.", systemImage: "info.circle")
+                    Label("This macOS build switches SpaceJumper hotkeys through Mission Control. With “Use macOS desktop shortcuts” on, SpaceJumper posts your enabled Ctrl+numbers instead of AX controls; Wrap around reads both edge swipes with a listen-only tap, which needs Input Monitoring, not Accessibility.", systemImage: "info.circle")
                         .foregroundStyle(.secondary)
-                    if model.missionControlNeedsAccess {
+                    // With the native desktop shortcuts on, SpaceJumper posts
+                    // ⌃1 … 9 instead of Mission Control's AX controls, so this
+                    // Accessibility setup is not asked for and not shown.
+                    if model.missionControlNeedsAccess, !model.useNativeDesktopShortcuts {
                         Label("SpaceJumper needs access to WindowManager to switch Spaces through Mission Control. Its Space-switching shortcuts are paused until access is granted.", systemImage: "exclamationmark.triangle")
                         // Where to grant it, naming only the entries
                         // SpaceJumper reads; no broader access is asked for.
@@ -176,6 +198,12 @@ private struct SpacesPane: View {
                             Button(fallbackAccessTitle) { model.openAccessibilitySettings() }
                             Button("Find WindowManager…") { model.revealWindowManager() }
                         }
+                    }
+                    // Shown whenever native shortcuts are off, even if the
+                    // preflight reports access: macOS may still reject
+                    // WindowManager, and the native toggle is the way round it.
+                    if !model.useNativeDesktopShortcuts, #available(macOS 27.3, *) {
+                        Label("macOS 27.3 may reject WindowManager even when it is selected; turn on “Use macOS desktop shortcuts” above to switch Spaces with the posted Ctrl+numbers instead.", systemImage: "exclamationmark.triangle")
                     }
                 } else if model.spaceSwitchingUnavailableReason != nil {
                     Label("SpaceJumper is leaving trackpad swipes to macOS.", systemImage: "info.circle")
@@ -222,7 +250,7 @@ private struct SpacesPane: View {
                 Text("Trackpad")
             } footer: {
                 Text(model.usesMissionControlFallback
-                     ? "Mission Control's AX controls are used for SpaceJumper's shortcuts and, with Wrap around on, both edge swipes to the other end. Other swipes stay native to macOS and the instant swipe toggle stays off; AX switching may be unavailable if Accessibility access is missing or Mission Control's controls change."
+                     ? "With “Use macOS desktop shortcuts” on, SpaceJumper posts your enabled Ctrl+numbers instead of Mission Control's AX controls, and Wrap around's edge detection needs Input Monitoring, not AX. Other swipes stay native to macOS and the instant swipe toggle stays off. Without native shortcuts, AX switching may be unavailable if Accessibility access is missing or Mission Control's controls change."
                      : "Turn it off to keep macOS's swipe with its animation; SpaceJumper then needs no Accessibility access.")
                     .foregroundStyle(.secondary)
                     .formFooter()

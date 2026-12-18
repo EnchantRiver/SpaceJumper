@@ -69,6 +69,18 @@ public final class MissionControlSpaceSwitcher {
         let manager = AXUIElementCreateApplication(managerPID)
         AXUIElementSetMessagingTimeout(manager, messagingTimeout)
 
+        // Scoped AX preflight on macOS 27.3+ can return true even when
+        // WindowManager's AX server rejects queries; verify with a non-prompting
+        // AX attribute read before opening Mission Control.
+        var role: CFTypeRef?
+        let probeResult = AXUIElementCopyAttributeValue(manager, kAXRoleAttribute as CFString, &role)
+        if probeResult == .apiDisabled {
+            return "WindowManager denied Accessibility access (AXError \(probeResult.rawValue)); grant Accessibility access to SpaceJumper in System Settings. No Space was changed."
+        }
+        guard probeResult == .success else {
+            return "WindowManager did not respond to Accessibility queries (AXError \(probeResult.rawValue)); no Space was changed."
+        }
+
         let wasOpen = !findSpaceLists(in: manager).isEmpty
         if !wasOpen, !openMissionControl() {
             return "Could not open Mission Control; no Space was changed."

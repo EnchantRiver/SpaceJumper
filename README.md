@@ -144,7 +144,9 @@ choose how long the slide takes.
   stays on for the rest of macOS, turn off "Cross-fade when Reduce motion is
   on" in Settings → Spaces.
 - **Wrap around** (off by default): ⌃← ⌃→ and trackpad swipes go from the last
-  Space to the first and back.
+  Space to the first and back. When macOS requires the Mission Control
+  fallback, SpaceJumper intercepts only an edge swipe for the wrap; ordinary
+  swipes keep macOS's native animation.
 - **Hidden menu bar** (Settings → macOS → Menu Bar): choose macOS's
   "Automatically hide and show the menu bar", and, with "Show the menu bar
   sooner" (off by default), the hidden menu bar slides in when the pointer
@@ -208,16 +210,21 @@ To report a security problem privately, see [SECURITY.md](SECURITY.md).
 
 ## Permissions and privacy
 
-- The keyboard shortcuts need no permission: they are registered with
-  `RegisterEventHotKey`, which does not require Accessibility access.
-- Instant trackpad swipes need Accessibility access. SpaceJumper reads the
-  trackpad's swipe events before the Dock does, drops them and switches
-  instead; macOS allows that only to apps with Accessibility access. On first
-  launch SpaceJumper asks for it; Settings shows whether it has it. Without
-  it, or with "Switch instantly on trackpad swipes" off, swipes keep macOS's
-  animation. SpaceJumper only looks at the trackpad's Dock swipe events and,
-  before macOS 27.2.1, when a swipe begins, at the Dock's accessibility
-  elements to tell whether App Exposé is open. It does not read the keyboard.
+- The keyboard shortcuts normally need no permission: they are registered
+  with `RegisterEventHotKey`, which does not require Accessibility access.
+  When SpaceJumper uses the Mission Control fallback, switching with those
+  shortcuts needs Accessibility access to select a Space in Mission Control.
+- Instant trackpad swipes need Accessibility access. On the direct switching
+  path, SpaceJumper reads the swipe events before the Dock, drops them and
+  switches instead. On the Mission Control fallback, ordinary swipes remain
+  native; when Wrap around is on, SpaceJumper watches only to intercept a swipe
+  at an end Space and select the other end through Mission Control. That
+  fallback edge handling also needs Accessibility access. On first launch
+  SpaceJumper asks for access to intercept direct-path swipes; Settings shows
+  whether it has access. Without access, swipes stay native. SpaceJumper only
+  looks at the trackpad's Dock swipe events and, before macOS 27.2.1, when a
+  swipe begins, at the Dock's accessibility elements to tell whether App
+  Exposé is open. It does not read the keyboard.
 - Moving the pointer with the focus needs Accessibility access: SpaceJumper
   watches which window has the keyboard focus, asks which app is under a
   click, and notes that a key was pressed, not which one. An event tap sees
@@ -279,7 +286,8 @@ Common cases:
   four fingers.
 - **A swipe at the first or last desktop does nothing.** There is no Space
   in that direction. Turn on "Wrap around from the last Space to the first"
-  to go to the other end.
+  to go to the other end. On macOS's Mission Control fallback, this requires
+  Accessibility access; without it, macOS handles the swipe natively.
 - **A shortcut switches with the animation, or twice.** A macOS shortcut on the
   same keys is still on. Settings → Spaces lists it under Conflicts, with a
   button to Keyboard Shortcuts. Or choose other modifier keys.
@@ -394,14 +402,17 @@ identifies that display's AX list by its display ID or by a frame contained
 unambiguously within that display. It never infers the target display from
 list/button counts; if identity or geometry is ambiguous, switching and cleanup
 fail closed. The fallback uses macOS's Mission Control animation, so
-SpaceJumper's custom slide/fade duration does not apply. On these builds
-SpaceJumper leaves
-the swipe event tap off, and macOS receives real trackpad swipes and its own
-Mission Control shortcuts unchanged. The fallback does not synthesize
-keyboard events; unrelated keyboard combinations remain untouched. Native
-swipe behavior still depends on the user's Trackpad settings. Other macOS
-builds keep the existing direct SkyLight path. Synthetic Dock-swipe events are
-not used: the old field-based recipe no longer works on macOS 27, and newer
+SpaceJumper's custom slide/fade duration does not apply. On these builds,
+ordinary trackpad swipes and Mission Control shortcuts remain native. With
+Wrap around on, an Accessibility event tap observes Dock swipe events and
+intercepts only a swipe that would cross an end Space; the native Dock swipe
+is stopped and SpaceJumper selects the opposite end through Mission Control.
+Other swipes pass through unchanged. The fallback does not synthesize
+keyboard events or Dock swipes, avoiding a native and SpaceJumper switch for
+one gesture; unrelated keyboard combinations remain untouched. Native swipe
+behavior still depends on the user's Trackpad settings. Other macOS builds
+keep the existing direct SkyLight path. Synthetic Dock-swipe events are not
+used: the old field-based recipe no longer works on macOS 27, and newer
 recipes depend on undocumented HID-event attachment behavior.
 
 With a transition duration set, SpaceJumper slides the Spaces with the

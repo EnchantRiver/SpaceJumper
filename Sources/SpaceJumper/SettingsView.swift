@@ -14,7 +14,6 @@ struct SettingsView: View {
             Tab("macOS", systemImage: "macwindow") { MacOSPane(model: model) }
         }
         .frame(width: 480)
-        .fixedSize(horizontal: false, vertical: true)
         .onAppear { model.refreshMacOSSettings() }
     }
 }
@@ -153,7 +152,7 @@ private struct SpacesPane: View {
 
             Section {
                 if model.usesMissionControlFallback {
-                    Label("This macOS build switches SpaceJumper hotkeys through Mission Control. Trackpad swipes are left native to macOS.", systemImage: "info.circle")
+                    Label("This macOS build switches SpaceJumper hotkeys through Mission Control. Normal trackpad swipes stay native; Wrap around enables both edge swipes through Mission Control, which needs Accessibility access.", systemImage: "info.circle")
                         .foregroundStyle(.secondary)
                     if model.missionControlNeedsAccess {
                         Label("SpaceJumper needs Accessibility access to switch Spaces through Mission Control. Its Space-switching shortcuts are paused until access is granted.", systemImage: "exclamationmark.triangle")
@@ -198,7 +197,7 @@ private struct SpacesPane: View {
                 Text("Trackpad")
             } footer: {
                 Text(model.usesMissionControlFallback
-                     ? "Mission Control's AX controls are used only for explicit SpaceJumper shortcuts. Native trackpad swipes remain unchanged; AX switching may be unavailable if Accessibility access is missing or Mission Control's controls change."
+                     ? "Mission Control's AX controls are used for SpaceJumper's shortcuts and, with Wrap around on, both edge swipes to the other end. Other swipes stay native to macOS and the instant swipe toggle stays off; AX switching may be unavailable if Accessibility access is missing or Mission Control's controls change."
                      : "Turn it off to keep macOS's swipe with its animation; SpaceJumper then needs no Accessibility access.")
                     .foregroundStyle(.secondary)
                     .formFooter()
@@ -221,9 +220,8 @@ private struct SpacesPane: View {
             }
         }
         .formStyle(.grouped)
-        // The window grows to fit the pane instead of scrolling it.
-        .scrollDisabled(true)
-        .fixedSize(horizontal: false, vertical: true)
+        // The window stops at the screen's height; the form scrolls the rest,
+        // so every row stays reachable on shorter displays.
     }
 }
 
@@ -298,8 +296,6 @@ private struct AppsPane: View {
             }
         }
         .formStyle(.grouped)
-        .scrollDisabled(true)
-        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -680,9 +676,8 @@ private struct MacOSPane: View {
             DockSection(model: model)
         }
         .formStyle(.grouped)
-        // The window grows to fit the pane instead of scrolling it.
-        .scrollDisabled(true)
-        .fixedSize(horizontal: false, vertical: true)
+        // The window stops at the screen's height; the form scrolls the rest,
+        // so every row stays reachable on shorter displays.
     }
 }
 
@@ -762,8 +757,7 @@ private struct GeneralPane: View {
             .disabled(!updater.isAvailable)
         }
         .formStyle(.grouped)
-        // The window grows to fit the pane instead of scrolling it.
-        .scrollDisabled(true)
-        .fixedSize(horizontal: false, vertical: true)
+        // The window stops at the screen's height; the form scrolls the rest,
+        // so every row stays reachable on shorter displays.
     }
 }

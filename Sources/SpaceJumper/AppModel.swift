@@ -88,7 +88,11 @@ final class AppModel: ObservableObject {
     /// Moving past the last Space goes to the first, and back; for the arrow
     /// keys and swipes.
     @Published var wrapsAround: Bool {
-        didSet { UserDefaults.standard.set(wrapsAround, forKey: Key.wrapsAround); switcher?.wrapsAround = wrapsAround }
+        didSet {
+            UserDefaults.standard.set(wrapsAround, forKey: Key.wrapsAround)
+            switcher?.wrapsAround = wrapsAround
+            updateGestureTap()
+        }
     }
 
     /// How the menu-bar number and the shortcuts 1 … 9 count Spaces.
@@ -312,6 +316,9 @@ final class AppModel: ObservableObject {
             log.info("swipe \(direction.rawValue, privacy: .public)")
             switcher.move(direction)
             self.refresh()
+        }
+        gestureTap.shouldWrapAtBoundary = { [weak self] direction in
+            self?.switcher?.isAtWrapBoundary(direction) ?? false
         }
         updateGestureTap()
         updateInputTap()
@@ -955,7 +962,7 @@ final class AppModel: ObservableObject {
             : "\(animationMilliseconds) ms, \(macOSSettings.transition(followingReduceMotion: followsReduceMotion) == .crossFade ? "cross-fade (Reduce motion on)" : "slide")"
         d.settings = [
             .init("Native Space input", usesMissionControlFallback
-                  ? "Mission Control AX fallback for hotkeys; native trackpad swipes left to macOS"
+                  ? "Mission Control AX fallback for hotkeys and wrap edges; ordinary trackpad swipes stay native"
                   : spaceSwitchingUnavailableReason == nil
                     ? "SpaceJumper controls active"
                     : "SpaceJumper interception disabled; native macOS input passes through"),
@@ -964,7 +971,9 @@ final class AppModel: ObservableObject {
             .init("Go to a Space by number", desktopKeysEnabled ? "on" : "off"),
             .init("Numbering", spaceNumbering.title),
             .init("Trackpad swipes", usesMissionControlFallback
-                  ? "native macOS swipes; SpaceJumper swipe tap off"
+                  ? wrapsAround
+                    ? "native except wrap edges; wrap tap \(gestureTap.isRunning ? "on" : "off")"
+                    : "native macOS; no wrap tap"
                   : swipesEnabled ? "on" : "off"),
             .init("Wrap around", wrapsAround ? "on" : "off"),
             .init("Go to the previous Space", previousSpaceShortcut.map { shortcut in
@@ -1011,17 +1020,32 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Starts or stops the gesture tap to match the setting and the
-    /// permission. Without permission it shows macOS's Accessibility dialog
-    /// once, then checks every 2 s until the user grants it.
+    /// Starts or stops the gesture tap to match the setting and permission.
+    /// On the Mission Control fallback it watches only for edge-wrap swipes;
+    /// all other swipes pass through to the Dock unchanged. That path reports
+    /// missing permission with the Mission Control access status; the direct
+    /// path asks for permission once and retries.
     private func updateGestureTap() {
-        guard swipesEnabled, switcher != nil, !usesMissionControlFallback, spaceSwitchingUnavailableReason == nil else {
+        let wrapOnlySwipes = usesMissionControlFallback && wrapsAround
+        let shouldIntercept = usesMissionControlFallback
+            ? wrapOnlySwipes
+            : swipesEnabled
+        guard shouldIntercept, switcher != nil, spaceSwitchingUnavailableReason == nil else {
             gestureTap.stop()
             stopWaitingForAccess()
             swipesNeedAccess = false
             return
         }
-        if GestureTap.hasAccessibilityPermission, gestureTap.start() {
+        if GestureTap.hasAccessibilityPermission,
+           gestureTap.start(preservingNativeSwipes: wrapOnlySwipes) {
+            stopWaitingForAccess()
+            swipesNeedAccess = false
+            return
+        }
+        // Mission Control switching already reports its Accessibility
+        // requirement separately; without it, native swipes stay untouched.
+        if usesMissionControlFallback {
+            gestureTap.stop()
             stopWaitingForAccess()
             swipesNeedAccess = false
             return
@@ -1087,6 +1111,7 @@ final class AppModel: ObservableObject {
         guard needsAccess != missionControlNeedsAccess else { return }
         missionControlNeedsAccess = needsAccess
         registerHotKeys()
+        updateGestureTap()
     }
 
     private func updateForceTap() {

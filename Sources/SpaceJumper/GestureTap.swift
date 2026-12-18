@@ -30,6 +30,8 @@ final class GestureTap {
 
     /// Called on the main thread for each swipe that should switch.
     var onSwitch: (Direction) -> Void = { _ in }
+    /// In wrap-only mode, says whether a swipe would cross an end Space.
+    var shouldWrapAtBoundary: (Direction) -> Bool = { _ in false }
 
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
@@ -47,8 +49,13 @@ final class GestureTap {
     }
 
     /// Creates the tap on the main run loop. Returns false without permission.
+    /// In wrap-only mode, ordinary trackpad swipes are passed to macOS.
     @discardableResult
-    func start() -> Bool {
+    func start(preservingNativeSwipes: Bool = false) -> Bool {
+        let mode: SwipeInterceptor.Mode = preservingNativeSwipes ? .wrapAroundOnly : .interceptAll
+        if interceptor.mode != mode {
+            interceptor = SwipeInterceptor(passesEndedWithoutMotion: interceptor.passesEndedWithoutMotion, mode: mode)
+        }
         guard tap == nil else { return true }
         let mask: CGEventMask = (1 << Value.gestureEvent) | (1 << Value.dockControlEvent)
         let callback: CGEventTapCallBack = { _, type, event, refcon in
@@ -107,7 +114,7 @@ final class GestureTap {
                 progress: event.getDoubleValueField(Field.progress),
                 velocity: event.getDoubleValueField(Field.velocityX))
             let leftToDock = swipe.phase == .began && Self.asksDock && Self.dockExposeView().leavesSwipesToDock
-            verdict = interceptor.handle(swipe, leftToDock: leftToDock)
+            verdict = interceptor.handle(swipe, leftToDock: leftToDock, shouldWrap: shouldWrapAtBoundary)
             log.debug("swipe phase \(event.getIntegerValueField(Field.phase), privacy: .public) progress \(swipe.progress, privacy: .public) velocity \(swipe.velocity, privacy: .public) leftToDock \(leftToDock, privacy: .public) -> \(String(describing: verdict.action), privacy: .public) \(verdict.switchDirection?.rawValue ?? "", privacy: .public)")
         default:
             return Unmanaged.passUnretained(event)

@@ -106,6 +106,16 @@ public final class SpaceSwitcher {
         return display.current
     }
 
+    /// Whether moving in `direction` at the active display's edge would wrap
+    /// to its other end. Used to let native trackpad swipes pass except when
+    /// SpaceJumper must provide wrapping itself.
+    public func isAtWrapBoundary(_ direction: Direction) -> Bool {
+        guard wrapsAround, let display = activeDisplay(), display.spaces.count > 1 else { return false }
+        let current = currentSpace(of: display)
+        guard display.spaces.contains(where: { $0.id == current }) else { return false }
+        return SpaceNavigator.neighbour(of: current, in: display.spaces, direction: direction) == nil
+    }
+
     /// Moves one Space left or right on the active display. Returns the Space
     /// switched to, or nil at either end unless `wrapsAround`.
     @discardableResult

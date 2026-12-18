@@ -110,4 +110,59 @@ private func ended(velocity: Double = 0) -> DockSwipeEvent { DockSwipeEvent(phas
             _ = interceptor.handle(ended(velocity: 1))
         }
     }
+
+    @Test func wrapOnlyFallbackInterceptsEdgeSwipesInBothDirectionsOnce() {
+        for (progress, direction) in [(-0.01, Direction.left), (0.01, Direction.right)] {
+            var interceptor = SwipeInterceptor(
+                passesEndedWithoutMotion: true,
+                mode: .wrapAroundOnly
+            )
+            let atBoundary: (Direction) -> Bool = { $0 == direction }
+
+            #expect(interceptor.handle(began(), shouldWrap: atBoundary) == .pass)
+            #expect(interceptor.handle(changed(0), shouldWrap: atBoundary) == .pass)
+            #expect(interceptor.handleCompanionGesture() == .pass)
+            #expect(interceptor.handle(changed(progress), shouldWrap: atBoundary)
+                    == SwipeVerdict(.drop, switchDirection: direction))
+            #expect(interceptor.handleCompanionGesture() == .drop)
+            #expect(interceptor.handle(changed(progress * 2), shouldWrap: atBoundary) == .drop)
+            #expect(interceptor.handle(ended(velocity: progress), shouldWrap: atBoundary)
+                    == SwipeVerdict(.passWithoutMotion))
+            #expect(!interceptor.isTracking)
+        }
+    }
+
+    @Test func wrapOnlyFallbackPassesNonEdgeSwipesToTheDock() {
+        var interceptor = SwipeInterceptor(passesEndedWithoutMotion: true, mode: .wrapAroundOnly)
+        let noBoundary: (Direction) -> Bool = { _ in false }
+
+        #expect(interceptor.handle(began(), shouldWrap: noBoundary) == .pass)
+        #expect(interceptor.handleCompanionGesture() == .pass)
+        #expect(interceptor.handle(changed(0.02), shouldWrap: noBoundary) == .pass)
+        #expect(interceptor.handleCompanionGesture() == .pass)
+        #expect(interceptor.handle(changed(0.3), shouldWrap: noBoundary) == .pass)
+        #expect(interceptor.handle(ended(velocity: 2), shouldWrap: noBoundary) == .pass)
+        #expect(!interceptor.isTracking)
+    }
+
+    @Test func wrapOnlyCancellationResetsTrackingWithoutDuplicateSwitches() {
+        var interceptor = SwipeInterceptor(passesEndedWithoutMotion: true, mode: .wrapAroundOnly)
+        let atLeftBoundary: (Direction) -> Bool = { $0 == .left }
+
+        #expect(interceptor.handle(began(), shouldWrap: atLeftBoundary) == .pass)
+        #expect(interceptor.handle(changed(-0.01), shouldWrap: atLeftBoundary)
+                == SwipeVerdict(.drop, switchDirection: .left))
+        #expect(interceptor.handleCompanionGesture() == .drop)
+        #expect(interceptor.handle(DockSwipeEvent(phase: .cancelled), shouldWrap: atLeftBoundary) == .pass)
+        #expect(!interceptor.isTracking)
+        #expect(interceptor.handleCompanionGesture() == .pass)
+        #expect(interceptor.handle(changed(-0.2), shouldWrap: atLeftBoundary) == .pass)
+
+        #expect(interceptor.handle(began(), shouldWrap: atLeftBoundary) == .pass)
+        #expect(interceptor.handle(changed(-0.01), shouldWrap: atLeftBoundary)
+                == SwipeVerdict(.drop, switchDirection: .left))
+        #expect(interceptor.handle(changed(-0.2), shouldWrap: atLeftBoundary) == .drop)
+        #expect(interceptor.handle(DockSwipeEvent(phase: .cancelled), shouldWrap: atLeftBoundary) == .pass)
+        #expect(!interceptor.isTracking)
+    }
 }

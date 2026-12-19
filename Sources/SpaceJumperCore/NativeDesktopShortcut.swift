@@ -30,8 +30,11 @@ public enum NativeDesktopShortcut {
     /// Marker stored in `CGEventSource.userData` and `.eventSourceUserData` (`"SPJN"`).
     public static let eventSourceMarker: Int64 = 0x5350_4A4E
     public static let swipeSettleDelay: TimeInterval = 0.50
-    public static let fastSwipeSettleDelay: TimeInterval = 0.04
-    public static let fastSwipeRetryIntervals: [TimeInterval] = [0.12, 0.22, 0.30]
+    public static let fastSwipeSettleDelay: TimeInterval = 0.0
+    public static let fastSwipeRetryIntervals: [TimeInterval] = [0.09, 0.12, 0.18]
+    public static let displayAnimationWaitTimeout: TimeInterval = 1.0
+    public static let displayAnimationPollInterval: TimeInterval = 0.005
+    public static let animationConfirmationWindow: TimeInterval = 0.60
     public static let swipeRetryInterval: TimeInterval = 0.13
     public static let swipeMaxPostAttempts: Int = 3
     public static let retryInterval: TimeInterval = 0.45
@@ -98,8 +101,12 @@ public enum NativeDesktopShortcut {
             return error.message
         }
 
+        let isDisplayAnimating: (() -> Bool)? = SLBHasManagedDisplayIsAnimating()
+            ? { SLBManagedDisplayIsAnimating(display.identifier) }
+            : nil
+
         let initialSpace = managedDisplays[0].current
-        if initialSpace == target {
+        if initialSpace == target && !(isDisplayAnimating?() ?? false) {
             return nil
         }
 
@@ -109,7 +116,9 @@ public enum NativeDesktopShortcut {
             initialDelay = Self.fastSwipeSettleDelay
             retryIntervals = Self.fastSwipeRetryIntervals
         } else if afterSwipe {
-            initialDelay = max(0, settleDelay ?? Self.swipeSettleDelay)
+            initialDelay = (isDisplayAnimating != nil)
+                ? max(0, settleDelay ?? 0)
+                : max(0, (settleDelay ?? 0) > 0 ? settleDelay! : Self.swipeSettleDelay)
             retryIntervals = nil
         } else {
             initialDelay = 0
@@ -127,6 +136,7 @@ public enum NativeDesktopShortcut {
             retryInterval: afterSwipe ? Self.swipeRetryInterval : Self.retryInterval,
             retryIntervals: retryIntervals,
             maxAttempts: afterSwipe ? Self.swipeMaxPostAttempts : Self.maxPostAttempts,
+            isDisplayAnimating: isDisplayAnimating,
             isCancelled: isCancelled,
             currentDisplays: queryManagedDisplays,
             currentFlags: { CGEventSource.flagsState(.hidSystemState).rawValue },
@@ -177,6 +187,10 @@ public enum NativeDesktopShortcut {
         timeout: TimeInterval = switchTimeout,
         pollInterval: TimeInterval = pollInterval,
         maxAttempts: Int = maxPostAttempts,
+        isDisplayAnimating: (() -> Bool)? = nil,
+        animationWaitTimeout: TimeInterval = Self.displayAnimationWaitTimeout,
+        animationPollInterval: TimeInterval = Self.displayAnimationPollInterval,
+        animationConfirmationWindow: TimeInterval = Self.animationConfirmationWindow,
         isCancelled: () -> Bool = { false },
         currentDisplays: () -> [DisplaySpaces],
         currentFlags: () -> UInt64,
@@ -185,7 +199,9 @@ public enum NativeDesktopShortcut {
         now: () -> TimeInterval,
         sleep: (TimeInterval) -> Void
     ) -> String? {
+        let totalStartTime = now()
         let stepInterval = max(pollInterval, 0.001)
+        let animStepInterval = max(animationPollInterval, 0.001)
         let attempts = retryIntervals.map { $0.count + 1 } ?? max(1, maxAttempts)
 
         enum DisplayState {
@@ -194,13 +210,13 @@ public enum NativeDesktopShortcut {
             case changed(reported: String)
         }
 
-        func inspect(_ displays: [DisplaySpaces]) -> DisplayState {
+        func inspect(_ displays: [DisplaySpaces], baseline: UInt64) -> DisplayState {
             if displays.count == 1 && displays[0].identifier == display.identifier {
                 let current = displays[0].current
                 if current == target {
                     return .targetReached
                 }
-                if current != initialSpace {
+                if current != baseline {
                     return .changed(reported: String(current))
                 }
                 return .unchanged
@@ -208,28 +224,76 @@ public enum NativeDesktopShortcut {
             return .changed(reported: "unavailable")
         }
 
-        if afterSwipe && initialDelay > 0 {
-            let settleDeadline = now() + initialDelay
+        let settleDeadline: TimeInterval? = (afterSwipe && initialDelay > 0) ? (now() + initialDelay) : nil
+        let animationDeadline: TimeInterval? = (isDisplayAnimating != nil && animationWaitTimeout > 0) ? (now() + animationWaitTimeout) : nil
+        var waitedForAnimation = false
+
+        if settleDeadline != nil || animationDeadline != nil {
             while true {
                 if isCancelled() {
                     return "Native desktop shortcut switch to Space \(target) was cancelled."
                 }
-                switch inspect(currentDisplays()) {
-                case .targetReached:
-                    return nil
-                case .changed:
-                    return "The active Space changed before ⌃\(shortcutNumber) was posted; no Space was changed."
-                case .unchanged:
+                let animating = (isDisplayAnimating?() ?? false) && (animationDeadline.map { now() < $0 } ?? false)
+                if animating {
+                    waitedForAnimation = true
+                }
+                let settling = settleDeadline.map { now() < $0 } ?? false
+                if !animating {
+                    switch inspect(currentDisplays(), baseline: initialSpace) {
+                    case .targetReached:
+                        return nil
+                    case .changed:
+                        if !waitedForAnimation {
+                            return "The active Space changed before ⌃\(shortcutNumber) was posted; no Space was changed."
+                        }
+                    case .unchanged:
+                        break
+                    }
+                }
+                if !animating && !settling {
                     break
                 }
-                let remaining = settleDeadline - now()
-                guard remaining > 0 else { break }
-                sleep(min(stepInterval, remaining))
+                let sleepDuration: TimeInterval
+                if animating {
+                    sleepDuration = min(animStepInterval, max(0, animationDeadline! - now()))
+                } else {
+                    sleepDuration = min(stepInterval, max(0, settleDeadline! - now()))
+                }
+                sleep(sleepDuration)
             }
         }
 
-        let startTime = now()
+        let displaysAfterWait = currentDisplays()
+        guard displaysAfterWait.count == 1 && displaysAfterWait[0].identifier == display.identifier else {
+            return "The active Space changed before ⌃\(shortcutNumber) was posted; no Space was changed."
+        }
+        let currentAfterWait = displaysAfterWait[0].current
+        if currentAfterWait == target {
+            return nil
+        }
+        if !waitedForAnimation && currentAfterWait != initialSpace {
+            return "The active Space changed before ⌃\(shortcutNumber) was posted; no Space was changed."
+        }
+        let baselineSpace = currentAfterWait
+
         for attempt in 1...attempts {
+            if attempt > 1, let isDisplayAnimating, animationWaitTimeout > 0 {
+                let retryAnimationDeadline = now() + animationWaitTimeout
+                while isDisplayAnimating() {
+                    if isCancelled() {
+                        return "Native desktop shortcut switch to Space \(target) was cancelled."
+                    }
+                    if case .targetReached = inspect(currentDisplays(), baseline: baselineSpace) {
+                        let elapsedMs = Int(((now() - totalStartTime) * 1000).rounded())
+                        log.info("native desktop shortcut ⌃\(shortcutNumber, privacy: .public) confirmed on attempt \(attempt, privacy: .public) (\(elapsedMs, privacy: .public) ms)")
+                        return nil
+                    }
+                    let remaining = retryAnimationDeadline - now()
+                    guard remaining > 0 else { break }
+                    sleep(min(animStepInterval, remaining))
+                }
+            }
+
             if isCancelled() {
                 return "Native desktop shortcut switch to Space \(target) was cancelled."
             }
@@ -243,10 +307,10 @@ public enum NativeDesktopShortcut {
                 return "Conflicting modifier keys are currently pressed; no Space was changed."
             }
 
-            switch inspect(currentDisplays()) {
+            switch inspect(currentDisplays(), baseline: baselineSpace) {
             case .targetReached:
                 if attempt > 1 {
-                    let elapsedMs = Int(((now() - startTime) * 1000).rounded())
+                    let elapsedMs = Int(((now() - totalStartTime) * 1000).rounded())
                     log.info("native desktop shortcut ⌃\(shortcutNumber, privacy: .public) confirmed on attempt \(attempt, privacy: .public) (\(elapsedMs, privacy: .public) ms)")
                 }
                 return nil
@@ -260,17 +324,20 @@ public enum NativeDesktopShortcut {
                 return "Could not create keyboard events for ⌃\(shortcutNumber); no Space was changed."
             }
 
-            let waitDuration: TimeInterval
+            let postTime = now()
+            let baseWait: TimeInterval
             if let customIntervals = retryIntervals {
-                waitDuration = attempt <= customIntervals.count ? max(0, customIntervals[attempt - 1]) : max(timeout, 0)
+                baseWait = attempt <= customIntervals.count ? max(0, customIntervals[attempt - 1]) : max(timeout, 0)
             } else {
-                waitDuration = attempt < attempts ? max(retryInterval, 0) : max(timeout, 0)
+                baseWait = attempt < attempts ? max(retryInterval, 0) : max(timeout, 0)
             }
-            let deadline = now() + waitDuration
+            let maxAttemptDeadline = postTime + max(timeout, baseWait)
+            var deadline = postTime + baseWait
+            var sawAnimating = false
             while true {
-                switch inspect(currentDisplays()) {
+                switch inspect(currentDisplays(), baseline: baselineSpace) {
                 case .targetReached:
-                    let elapsedMs = Int(((now() - startTime) * 1000).rounded())
+                    let elapsedMs = Int(((now() - totalStartTime) * 1000).rounded())
                     log.info("native desktop shortcut ⌃\(shortcutNumber, privacy: .public) confirmed on attempt \(attempt, privacy: .public) (\(elapsedMs, privacy: .public) ms)")
                     return nil
                 case .changed(let reported):
@@ -281,6 +348,10 @@ public enum NativeDesktopShortcut {
                 if isCancelled() {
                     return "Native desktop shortcut switch to Space \(target) was cancelled."
                 }
+                if !sawAnimating, isDisplayAnimating?() == true {
+                    sawAnimating = true
+                    deadline = min(maxAttemptDeadline, max(deadline, postTime + max(animationConfirmationWindow, 0)))
+                }
                 let remaining = deadline - now()
                 if remaining <= 0 {
                     break
@@ -289,13 +360,13 @@ public enum NativeDesktopShortcut {
             }
         }
 
-        switch inspect(currentDisplays()) {
+        switch inspect(currentDisplays(), baseline: baselineSpace) {
         case .targetReached:
-            let elapsedMs = Int(((now() - startTime) * 1000).rounded())
+            let elapsedMs = Int(((now() - totalStartTime) * 1000).rounded())
             log.info("native desktop shortcut ⌃\(shortcutNumber, privacy: .public) confirmed on attempt \(attempts, privacy: .public) (\(elapsedMs, privacy: .public) ms)")
             return nil
         case .unchanged:
-            return "WindowServer did not confirm Space \(target) on display \(display.identifier) after posting ⌃\(shortcutNumber) (it reports \(initialSpace))."
+            return "WindowServer did not confirm Space \(target) on display \(display.identifier) after posting ⌃\(shortcutNumber) (it reports \(baselineSpace))."
         case .changed(let reported):
             return "WindowServer did not confirm Space \(target) on display \(display.identifier) after posting ⌃\(shortcutNumber) (it reports \(reported))."
         }

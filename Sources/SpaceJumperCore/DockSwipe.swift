@@ -101,10 +101,13 @@ public struct SwipeInterceptor: Sendable {
     public var pullBackRatio: Double
     /// Reason the most recent boundary swipe was cancelled, if any.
     public private(set) var lastCancelReason: String?
+    /// Whether the most recent switch verdict came from a swipe intercepted at `.began`.
+    public private(set) var lastSwitchWasInterceptedFromBegan = false
     public private(set) var isTracking = false
     private enum Decision: Equatable, Sendable { case undecided, native, intercepted }
     private var decision: Decision = .undecided
     private var hasSwitched = false
+    private var interceptedFromBegan = false
     private var eligibleLeftAtStart = false
     private var eligibleRightAtStart = false
     private var lastChangedDirection: Direction?
@@ -138,12 +141,15 @@ public struct SwipeInterceptor: Sendable {
     /// the switch is instant there as well, and Mission Control shows the new
     /// Space.
     public mutating func handle(_ event: DockSwipeEvent, leftToDock: Bool = false,
-                                shouldWrap: (Direction) -> Bool = { _ in false }) -> SwipeVerdict {
+                                shouldWrap: (Direction) -> Bool = { _ in false },
+                                canInterceptWithoutDock: () -> Bool = { false }) -> SwipeVerdict {
         if mode == .listenOnlyWrapAround {
             return handleListenOnlyWrapAround(event, leftToDock: leftToDock, shouldWrap: shouldWrap)
         }
         if mode == .suppressEdgeBounceWrapAround {
-            return handleSuppressEdgeBounceWrapAround(event, leftToDock: leftToDock, shouldWrap: shouldWrap)
+            return handleSuppressEdgeBounceWrapAround(event, leftToDock: leftToDock,
+                                                      shouldWrap: shouldWrap,
+                                                      canInterceptWithoutDock: canInterceptWithoutDock)
         }
         switch event.phase {
         case .began:
@@ -324,14 +330,23 @@ public struct SwipeInterceptor: Sendable {
     }
 
     private mutating func handleSuppressEdgeBounceWrapAround(_ event: DockSwipeEvent, leftToDock: Bool,
-                                                             shouldWrap: (Direction) -> Bool) -> SwipeVerdict {
+                                                             shouldWrap: (Direction) -> Bool,
+                                                             canInterceptWithoutDock: () -> Bool) -> SwipeVerdict {
         switch event.phase {
         case .began:
             lastCancelReason = nil
+            lastSwitchWasInterceptedFromBegan = false
             finishTracking()
             if leftToDock {
                 decision = .native
                 return .pass
+            }
+            if canInterceptWithoutDock() {
+                isTracking = true
+                hasSwitched = false
+                decision = .intercepted
+                interceptedFromBegan = true
+                return .drop
             }
             eligibleLeftAtStart = shouldWrap(.left)
             eligibleRightAtStart = shouldWrap(.right)
@@ -342,6 +357,14 @@ public struct SwipeInterceptor: Sendable {
 
         case .changed:
             guard isTracking else { return .pass }
+            if interceptedFromBegan {
+                if !hasSwitched, let direction = Self.direction(for: event.progress) {
+                    hasSwitched = true
+                    lastSwitchWasInterceptedFromBegan = true
+                    return SwipeVerdict(.drop, switchDirection: direction)
+                }
+                return .drop
+            }
             switch decision {
             case .native:
                 return .pass
@@ -362,6 +385,14 @@ public struct SwipeInterceptor: Sendable {
         case .ended:
             guard isTracking else { return .pass }
             defer { finishTracking() }
+            if interceptedFromBegan {
+                let direction = hasSwitched ? nil : Self.direction(for: event.velocity)
+                if direction != nil {
+                    lastSwitchWasInterceptedFromBegan = true
+                }
+                return SwipeVerdict(passesEndedWithoutMotion ? .passWithoutMotion : .drop,
+                                    switchDirection: direction)
+            }
             switch decision {
             case .native:
                 return .pass
@@ -385,9 +416,11 @@ public struct SwipeInterceptor: Sendable {
 
         case .cancelled:
             lastCancelReason = nil
+            lastSwitchWasInterceptedFromBegan = false
             guard isTracking else { return .pass }
+            let action: SwipeVerdict.Action = interceptedFromBegan ? .drop : .pass
             finishTracking()
-            return .pass
+            return SwipeVerdict(action)
 
         case .mayBegin, nil:
             guard isTracking else { return .pass }
@@ -399,6 +432,7 @@ public struct SwipeInterceptor: Sendable {
         isTracking = false
         decision = .undecided
         hasSwitched = false
+        interceptedFromBegan = false
         eligibleLeftAtStart = false
         eligibleRightAtStart = false
         lastChangedDirection = nil

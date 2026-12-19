@@ -276,6 +276,7 @@ final class AppModel: ObservableObject {
     private var usesNativeDesktopBackend: Bool { usesMissionControlFallback && useNativeDesktopShortcuts }
     @Published private(set) var nativePostingAllowed = CGPreflightPostEventAccess()
     @Published private(set) var nativePostingRequestAttempted = false
+    private var availableNativeDesktopShortcuts: Set<Int> = []
     var nativeShortcutStatus: String {
         let numbers = NativeDesktopShortcut.availableNumbers().sorted()
         let numbersText = numbers.isEmpty
@@ -413,6 +414,13 @@ final class AppModel: ObservableObject {
         gestureTap.shouldWrapAtBoundary = { [weak self] direction in
             self?.switcher?.isAtWrapBoundary(direction) ?? false
         }
+        gestureTap.canInterceptSwipeWithoutDock = { [weak self] in
+            guard let self, let switcher = self.switcher else { return false }
+            return switcher.canInterceptSwipeViaNativeShortcuts(
+                availableDesktopNumbers: self.availableNativeDesktopShortcuts
+            )
+        }
+        availableNativeDesktopShortcuts = NativeDesktopShortcut.availableNumbers()
         gestureTap.holdCancelDuration = effectiveHoldCancelDuration()
         updateGestureTap()
         updateInputTap()
@@ -948,6 +956,10 @@ final class AppModel: ObservableObject {
         if nativePostingAllowed != allowed {
             nativePostingAllowed = allowed
         }
+        let available = NativeDesktopShortcut.availableNumbers()
+        if availableNativeDesktopShortcuts != available {
+            availableNativeDesktopShortcuts = available
+        }
         let suppressAllowed = GestureTap.hasAccessibilityPermission || allowed
         if canSuppressEdgeBounce != suppressAllowed {
             canSuppressEdgeBounce = suppressAllowed
@@ -1182,7 +1194,7 @@ final class AppModel: ObservableObject {
                   : swipesEnabled ? "on" : "off"),
             .init("Wrap around", wrapsAround ? "on" : "off"),
             .init("Skip edge bounce", skipEdgeBounce ? (gestureTap.isSuppressingEdgeBounce ? "on (active)" : "on (listen-only fallback)") : "off"),
-            .init("Edge-wrap delay", "\(nativeSwipeWrapDelayMilliseconds) ms"),
+            .init("Edge-wrap delay", nativeSwipeWrapDelayMilliseconds == 0 ? "Auto (0 ms)" : "\(nativeSwipeWrapDelayMilliseconds) ms"),
             .init("Edge hold-to-cancel", wrapHoldCancelEnabled ? "on, \(wrapHoldCancelMilliseconds) ms" : "off"),
             .init("Go to the previous Space", previousSpaceShortcut.map { shortcut in
                 "\(shortcut.keys.name) (\(shortcut.registration == .tap ? "taken, forced to take priority" : shortcut.registration == .none ? "taken, not registered" : shortcut.probe.rawValue))"

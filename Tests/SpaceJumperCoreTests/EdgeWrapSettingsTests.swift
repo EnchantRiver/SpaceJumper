@@ -5,20 +5,19 @@ import Testing
     @Test func defaultsMatchExpectedValues() {
         let settings = EdgeWrapSettings()
         #expect(settings == EdgeWrapSettings.defaults)
-        #expect(settings.wrapDelayMilliseconds == 500)
+        #expect(settings.wrapDelayMilliseconds == 0)
         #expect(settings.skipEdgeBounce == false)
         #expect(settings.holdCancelEnabled == true)
         #expect(settings.holdCancelMilliseconds == 350)
         #expect(settings.isDefault == true)
-        #expect(settings.settleDelay == 0.50)
+        #expect(settings.settleDelay == 0)
         #expect(settings.holdCancelDuration == 0.35)
     }
 
     @Test func initClampsWrapDelayAndHoldCancel() {
-        #expect(EdgeWrapSettings(wrapDelayMilliseconds: -50).wrapDelayMilliseconds == 400)
-        #expect(EdgeWrapSettings(wrapDelayMilliseconds: 300).wrapDelayMilliseconds == 400)
-        #expect(EdgeWrapSettings(wrapDelayMilliseconds: 400).wrapDelayMilliseconds == 400)
-        #expect(EdgeWrapSettings(wrapDelayMilliseconds: 500).wrapDelayMilliseconds == 500)
+        #expect(EdgeWrapSettings(wrapDelayMilliseconds: -50).wrapDelayMilliseconds == 0)
+        #expect(EdgeWrapSettings(wrapDelayMilliseconds: 0).wrapDelayMilliseconds == 0)
+        #expect(EdgeWrapSettings(wrapDelayMilliseconds: 300).wrapDelayMilliseconds == 300)
         #expect(EdgeWrapSettings(wrapDelayMilliseconds: 700).wrapDelayMilliseconds == 700)
         #expect(EdgeWrapSettings(wrapDelayMilliseconds: 999).wrapDelayMilliseconds == 700)
 
@@ -33,13 +32,11 @@ import Testing
         var settings = EdgeWrapSettings()
 
         settings.wrapDelayMilliseconds = -50
-        #expect(settings.wrapDelayMilliseconds == 400)
+        #expect(settings.wrapDelayMilliseconds == 0)
+        settings.wrapDelayMilliseconds = 0
+        #expect(settings.wrapDelayMilliseconds == 0)
         settings.wrapDelayMilliseconds = 300
-        #expect(settings.wrapDelayMilliseconds == 400)
-        settings.wrapDelayMilliseconds = 400
-        #expect(settings.wrapDelayMilliseconds == 400)
-        settings.wrapDelayMilliseconds = 500
-        #expect(settings.wrapDelayMilliseconds == 500)
+        #expect(settings.wrapDelayMilliseconds == 300)
         settings.wrapDelayMilliseconds = 700
         #expect(settings.wrapDelayMilliseconds == 700)
         settings.wrapDelayMilliseconds = 999
@@ -86,7 +83,7 @@ import Testing
         settings.restoreDefaults()
 
         #expect(settings == EdgeWrapSettings.defaults)
-        #expect(settings.wrapDelayMilliseconds == 500)
+        #expect(settings.wrapDelayMilliseconds == 0)
         #expect(settings.skipEdgeBounce == false)
         #expect(settings.holdCancelEnabled == true)
         #expect(settings.holdCancelMilliseconds == 350)
@@ -94,7 +91,8 @@ import Testing
     }
 
     @Test func defaultsMatchCoreConstants() {
-        #expect(EdgeWrapSettings.defaults.settleDelay == NativeDesktopShortcut.swipeSettleDelay)
+        #expect(EdgeWrapSettings.defaults.settleDelay == 0)
+        #expect(NativeDesktopShortcut.fastSwipeSettleDelay == 0)
         #expect(EdgeWrapSettings.defaults.holdCancelDuration == SwipeInterceptor.defaultHoldCancelDuration)
     }
 }

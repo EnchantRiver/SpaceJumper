@@ -32,6 +32,9 @@ final class GestureTap {
     var onSwitch: (Direction) -> Void = { _ in }
     /// In wrap-only mode, says whether a swipe would cross an end Space.
     var shouldWrapAtBoundary: (Direction) -> Bool = { _ in false }
+    /// In suppress-edge-bounce mode, says whether a swipe can be intercepted at
+    /// `.began` without waiting for the Dock to animate it.
+    var canInterceptSwipeWithoutDock: () -> Bool = { false }
     var holdCancelDuration: TimeInterval? = SwipeInterceptor.defaultHoldCancelDuration {
         didSet { interceptor.holdCancelDuration = holdCancelDuration }
     }
@@ -187,7 +190,8 @@ final class GestureTap {
                 velocity: event.getDoubleValueField(Field.velocityX),
                 timestamp: ProcessInfo.processInfo.systemUptime)
             let leftToDock = swipe.phase == .began && Self.asksDock && Self.dockExposeView().leavesSwipesToDock
-            verdict = interceptor.handle(swipe, leftToDock: leftToDock, shouldWrap: shouldWrapAtBoundary)
+            verdict = interceptor.handle(swipe, leftToDock: leftToDock, shouldWrap: shouldWrapAtBoundary,
+                                         canInterceptWithoutDock: canInterceptSwipeWithoutDock)
             if activeMode != .interceptAll, swipe.phase == .ended, verdict.switchDirection == nil,
                let reason = interceptor.lastCancelReason {
                 log.info("swipe wrap cancelled (\(reason, privacy: .public))")
@@ -198,7 +202,7 @@ final class GestureTap {
         }
 
         if let direction = verdict.switchDirection {
-            let verifyBoundary = (activeMode != .interceptAll)
+            let verifyBoundary = (activeMode == .listenOnlyWrapAround) || (activeMode == .suppressEdgeBounceWrapAround && !interceptor.lastSwitchWasInterceptedFromBegan)
             // Return from the callback first; the tap must stay fast.
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }

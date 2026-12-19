@@ -703,8 +703,11 @@ import Testing
 
     @Test func defaultTimingConstantsMatchConfiguredValues() {
         #expect(NativeDesktopShortcut.swipeSettleDelay == 0.50)
-        #expect(NativeDesktopShortcut.fastSwipeSettleDelay == 0.04)
-        #expect(NativeDesktopShortcut.fastSwipeRetryIntervals == [0.12, 0.22, 0.30])
+        #expect(NativeDesktopShortcut.fastSwipeSettleDelay == 0.0)
+        #expect(NativeDesktopShortcut.fastSwipeRetryIntervals == [0.09, 0.12, 0.18])
+        #expect(NativeDesktopShortcut.displayAnimationWaitTimeout == 1.0)
+        #expect(NativeDesktopShortcut.displayAnimationPollInterval == 0.005)
+        #expect(NativeDesktopShortcut.animationConfirmationWindow == 0.60)
         #expect(NativeDesktopShortcut.swipeRetryInterval == 0.13)
         #expect(NativeDesktopShortcut.swipeMaxPostAttempts == 3)
         #expect(NativeDesktopShortcut.pollInterval == 0.01)
@@ -849,7 +852,7 @@ import Testing
         let initialDelay = NativeDesktopShortcut.fastSwipeSettleDelay
         let retryIntervals = NativeDesktopShortcut.fastSwipeRetryIntervals
 
-        // Confirms on attempt 1 (post at 0.04).
+        // Confirms on attempt 1 (post at 0.0).
         do {
             var clock = 0.0
             var postTimes: [Double] = []
@@ -873,10 +876,10 @@ import Testing
             )
             #expect(error == nil)
             #expect(postTimes.count == 1)
-            #expect(abs(postTimes[0] - 0.04) < 1e-9)
+            #expect(abs(postTimes[0] - 0.0) < 1e-9)
         }
 
-        // Confirms on attempt 2 (posts at 0.04, 0.16).
+        // Confirms on attempt 2 (posts at 0.0, 0.09).
         do {
             var clock = 0.0
             var postTimes: [Double] = []
@@ -900,11 +903,11 @@ import Testing
             )
             #expect(error == nil)
             #expect(postTimes.count == 2)
-            #expect(abs(postTimes[0] - 0.04) < 1e-9)
-            #expect(abs(postTimes[1] - 0.16) < 1e-9)
+            #expect(abs(postTimes[0] - 0.0) < 1e-9)
+            #expect(abs(postTimes[1] - 0.09) < 1e-9)
         }
 
-        // Confirms on attempt 4 (posts at 0.04, 0.16, 0.38, 0.68).
+        // Confirms on attempt 4 (posts at 0.0, 0.09, 0.21, 0.39).
         do {
             var clock = 0.0
             var postTimes: [Double] = []
@@ -928,13 +931,13 @@ import Testing
             )
             #expect(error == nil)
             #expect(postTimes.count == 4)
-            #expect(abs(postTimes[0] - 0.04) < 1e-9)
-            #expect(abs(postTimes[1] - 0.16) < 1e-9)
-            #expect(abs(postTimes[2] - 0.38) < 1e-9)
-            #expect(abs(postTimes[3] - 0.68) < 1e-9)
+            #expect(abs(postTimes[0] - 0.0) < 1e-9)
+            #expect(abs(postTimes[1] - 0.09) < 1e-9)
+            #expect(abs(postTimes[2] - 0.21) < 1e-9)
+            #expect(abs(postTimes[3] - 0.39) < 1e-9)
         }
 
-        // Caps at 4 attempts on timeout (posts at 0.04, 0.16, 0.38, 0.68).
+        // Caps at 4 attempts on timeout (posts at 0.0, 0.09, 0.21, 0.39).
         do {
             var clock = 0.0
             var postTimes: [Double] = []
@@ -957,11 +960,251 @@ import Testing
                 sleep: { clock += $0 }
             )
             #expect(postTimes.count == 4)
-            #expect(abs(postTimes[0] - 0.04) < 1e-9)
-            #expect(abs(postTimes[1] - 0.16) < 1e-9)
-            #expect(abs(postTimes[2] - 0.38) < 1e-9)
-            #expect(abs(postTimes[3] - 0.68) < 1e-9)
+            #expect(abs(postTimes[0] - 0.0) < 1e-9)
+            #expect(abs(postTimes[1] - 0.09) < 1e-9)
+            #expect(abs(postTimes[2] - 0.21) < 1e-9)
+            #expect(abs(postTimes[3] - 0.39) < 1e-9)
             #expect(error == "WindowServer did not confirm Space 20 on display DISPLAY-1 after posting ⌃2 (it reports 10).")
         }
+    }
+
+    // MARK: - Display Animation Polling
+
+    @Test func executeSwitchWaitsForDisplayAnimationToFinishBeforePosting() {
+        let initial = makeDisplay(current: 10, spaces: [(10, 0), (20, 0)])
+        let target = makeDisplay(current: 20, spaces: [(10, 0), (20, 0)])
+        let shortcut = desktopShortcut(2)
+
+        // When already not animating, posts immediately at 0.0 s with zero sleeps.
+        do {
+            var clock = 0.0
+            var sleeps: [Double] = []
+            var postTimes: [Double] = []
+            let error = NativeDesktopShortcut.executeSwitch(
+                target: 20,
+                on: initial,
+                shortcutNumber: 2,
+                shortcut: shortcut,
+                initialSpace: 10,
+                afterSwipe: true,
+                initialDelay: NativeDesktopShortcut.fastSwipeSettleDelay,
+                retryIntervals: NativeDesktopShortcut.fastSwipeRetryIntervals,
+                isDisplayAnimating: { false },
+                currentDisplays: { postTimes.isEmpty ? [initial] : [target] },
+                currentFlags: { 0 },
+                postShortcut: { _, _ in
+                    postTimes.append(clock)
+                    return true
+                },
+                now: { clock },
+                sleep: { duration in
+                    sleeps.append(duration)
+                    clock += duration
+                }
+            )
+            #expect(error == nil)
+            #expect(postTimes == [0.0])
+            #expect(sleeps.isEmpty)
+        }
+
+        // When animating for 250 ms, waits exactly 250 ms then posts immediately.
+        do {
+            var clock = 0.0
+            var postTimes: [Double] = []
+            let error = NativeDesktopShortcut.executeSwitch(
+                target: 20,
+                on: initial,
+                shortcutNumber: 2,
+                shortcut: shortcut,
+                initialSpace: 10,
+                afterSwipe: true,
+                initialDelay: NativeDesktopShortcut.fastSwipeSettleDelay,
+                retryIntervals: NativeDesktopShortcut.fastSwipeRetryIntervals,
+                isDisplayAnimating: { clock < 0.25 },
+                currentDisplays: { postTimes.isEmpty ? [initial] : [target] },
+                currentFlags: { 0 },
+                postShortcut: { _, _ in
+                    postTimes.append(clock)
+                    return true
+                },
+                now: { clock },
+                sleep: { clock += $0 }
+            )
+            #expect(error == nil)
+            #expect(postTimes.count == 1)
+            #expect(abs(postTimes[0] - 0.25) < 1e-9)
+        }
+    }
+
+    @Test func executeSwitchResnapshotsBaselineAfterAnimationForConsecutiveAndReverseSwitches() {
+        let spaces: [(UInt64, Int)] = [(1, 0), (2, 0), (3, 0), (4, 0), (5, 0)]
+        let space3 = makeDisplay(current: 3, spaces: spaces)
+        let space5 = makeDisplay(current: 5, spaces: spaces)
+
+        // Forward consecutive switch: initialSpace = 3, animation lands on 5, target = 4.
+        do {
+            let space4 = makeDisplay(current: 4, spaces: spaces)
+            var clock = 0.0
+            var postTimes: [Double] = []
+            let error = NativeDesktopShortcut.executeSwitch(
+                target: 4,
+                on: space3,
+                shortcutNumber: 4,
+                shortcut: desktopShortcut(4),
+                initialSpace: 3,
+                afterSwipe: true,
+                initialDelay: NativeDesktopShortcut.fastSwipeSettleDelay,
+                retryIntervals: NativeDesktopShortcut.fastSwipeRetryIntervals,
+                isDisplayAnimating: { clock < 0.20 },
+                currentDisplays: {
+                    if !postTimes.isEmpty { return [space4] }
+                    return clock < 0.20 ? [space3] : [space5]
+                },
+                currentFlags: { 0 },
+                postShortcut: { _, _ in
+                    postTimes.append(clock)
+                    return true
+                },
+                now: { clock },
+                sleep: { clock += $0 }
+            )
+            #expect(error == nil)
+            #expect(postTimes.count == 1)
+            #expect(abs(postTimes[0] - 0.20) < 1e-9)
+        }
+
+        // Reverse consecutive switch: initialSpace = 3, animation lands on 5, target = 3.
+        // Must NOT falsely return early seeing current == 3 during animation.
+        do {
+            var clock = 0.0
+            var postTimes: [Double] = []
+            let error = NativeDesktopShortcut.executeSwitch(
+                target: 3,
+                on: space3,
+                shortcutNumber: 3,
+                shortcut: desktopShortcut(3),
+                initialSpace: 3,
+                afterSwipe: true,
+                initialDelay: NativeDesktopShortcut.fastSwipeSettleDelay,
+                retryIntervals: NativeDesktopShortcut.fastSwipeRetryIntervals,
+                isDisplayAnimating: { clock < 0.20 },
+                currentDisplays: {
+                    if !postTimes.isEmpty { return [space3] }
+                    return clock < 0.20 ? [space3] : [space5]
+                },
+                currentFlags: { 0 },
+                postShortcut: { _, _ in
+                    postTimes.append(clock)
+                    return true
+                },
+                now: { clock },
+                sleep: { clock += $0 }
+            )
+            #expect(error == nil)
+            #expect(postTimes.count == 1)
+            #expect(abs(postTimes[0] - 0.20) < 1e-9)
+        }
+    }
+
+    @Test func executeSwitchExtendsConfirmationWindowWhenDisplayStartsAnimatingAfterAttemptOne() {
+        let initial = makeDisplay(current: 10, spaces: [(10, 0), (20, 0)])
+        let target = makeDisplay(current: 20, spaces: [(10, 0), (20, 0)])
+        let shortcut = desktopShortcut(2)
+        var clock = 0.0
+        var postTimes: [Double] = []
+
+        let error = NativeDesktopShortcut.executeSwitch(
+            target: 20,
+            on: initial,
+            shortcutNumber: 2,
+            shortcut: shortcut,
+            initialSpace: 10,
+            afterSwipe: true,
+            initialDelay: NativeDesktopShortcut.fastSwipeSettleDelay,
+            retryIntervals: NativeDesktopShortcut.fastSwipeRetryIntervals,
+            isDisplayAnimating: { !postTimes.isEmpty && clock < 0.26 },
+            currentDisplays: { clock >= 0.26 ? [target] : [initial] },
+            currentFlags: { 0 },
+            postShortcut: { _, _ in
+                postTimes.append(clock)
+                return true
+            },
+            now: { clock },
+            sleep: { clock += $0 }
+        )
+
+        #expect(error == nil)
+        #expect(postTimes.count == 1)
+        #expect(abs(postTimes[0] - 0.0) < 1e-9)
+        #expect(clock >= 0.26)
+    }
+
+    @Test func executeSwitchRetriesAt90msWhenDisplayIsNotAnimatingAfterAttemptOne() {
+        let initial = makeDisplay(current: 10, spaces: [(10, 0), (20, 0)])
+        let target = makeDisplay(current: 20, spaces: [(10, 0), (20, 0)])
+        let shortcut = desktopShortcut(2)
+        var clock = 0.0
+        var postTimes: [Double] = []
+
+        let error = NativeDesktopShortcut.executeSwitch(
+            target: 20,
+            on: initial,
+            shortcutNumber: 2,
+            shortcut: shortcut,
+            initialSpace: 10,
+            afterSwipe: true,
+            initialDelay: NativeDesktopShortcut.fastSwipeSettleDelay,
+            retryIntervals: NativeDesktopShortcut.fastSwipeRetryIntervals,
+            isDisplayAnimating: { false },
+            currentDisplays: { postTimes.count >= 2 ? [target] : [initial] },
+            currentFlags: { 0 },
+            postShortcut: { _, _ in
+                postTimes.append(clock)
+                return true
+            },
+            now: { clock },
+            sleep: { clock += $0 }
+        )
+
+        #expect(error == nil)
+        #expect(postTimes.count == 2)
+        #expect(abs(postTimes[0] - 0.0) < 1e-9)
+        #expect(abs(postTimes[1] - 0.09) < 1e-9)
+    }
+
+    @Test func executeSwitchExitsImmediatelyWhenCancelledDuringAnimationWait() {
+        let initial = makeDisplay(current: 10, spaces: [(10, 0), (20, 0)])
+        let shortcut = desktopShortcut(2)
+        var clock = 0.0
+        var sleepCount = 0
+        var postCount = 0
+
+        let error = NativeDesktopShortcut.executeSwitch(
+            target: 20,
+            on: initial,
+            shortcutNumber: 2,
+            shortcut: shortcut,
+            initialSpace: 10,
+            afterSwipe: true,
+            initialDelay: NativeDesktopShortcut.fastSwipeSettleDelay,
+            retryIntervals: NativeDesktopShortcut.fastSwipeRetryIntervals,
+            isDisplayAnimating: { true },
+            isCancelled: { sleepCount >= 2 },
+            currentDisplays: { [initial] },
+            currentFlags: { 0 },
+            postShortcut: { _, _ in
+                postCount += 1
+                return true
+            },
+            now: { clock },
+            sleep: { duration in
+                sleepCount += 1
+                clock += duration
+            }
+        )
+
+        #expect(postCount == 0)
+        #expect(sleepCount == 2)
+        #expect(error == "Native desktop shortcut switch to Space 20 was cancelled.")
     }
 }

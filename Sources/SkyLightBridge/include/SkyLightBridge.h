@@ -108,4 +108,11 @@ void SLBObserveMenuBarReveals(void (^handler)(uint64_t space));
 /// System Settings → Menu Bar sets it.
 BOOL SLBSetMenuBarAutohide(BOOL on);
 
+/// Whether `SLSManagedDisplayIsAnimating` is available in the loaded SkyLight.
+BOOL SLBHasManagedDisplayIsAnimating(void);
+
+/// Whether the managed display with identifier `display` is currently animating
+/// a Space transition (`SLSManagedDisplayIsAnimating`). Returns NO when unavailable.
+BOOL SLBManagedDisplayIsAnimating(NSString *display);
+
 NS_ASSUME_NONNULL_END

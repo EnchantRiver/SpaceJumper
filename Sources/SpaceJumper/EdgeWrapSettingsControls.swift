@@ -14,7 +14,7 @@ struct EdgeWrapSettingsControls: View {
         if showsSkipEdgeBounceOption {
             Toggle(isOn: $skipEdgeBounce) {
                 Text("Skip edge bounce (faster)")
-                Text("Stops the black edge bounce for faster switching. Disables holding the black edge to cancel.")
+                Text("Intercepts desktop swipes directly for instant response. Disables black-edge hold-to-cancel and falls back to macOS swipes near full-screen apps.")
             }
         }
 
@@ -22,10 +22,11 @@ struct EdgeWrapSettingsControls: View {
             if showsWrapDelay {
                 roundedMillisecondsRow(
                     "Edge-wrap delay",
-                    subtitle: "Wait time after an edge swipe before switching (400–700 ms, default: 500 ms). Lower is faster.",
+                    subtitle: "Minimum wait after an edge swipe (Auto waits only for macOS's bounce animation to finish).",
                     value: $wrapDelayMilliseconds,
-                    in: 400...700,
-                    step: 10
+                    in: 0...700,
+                    step: 10,
+                    zeroLabel: "Auto"
                 )
             }
 
@@ -49,7 +50,7 @@ struct EdgeWrapSettingsControls: View {
             Button("Restore Defaults") { onRestoreDefaults() }
         } label: {
             Text("Edge-wrap defaults")
-            Text("Reset edge-wrap mode, delay (500 ms), and hold-to-cancel (On, 350 ms) to defaults.")
+            Text("Reset edge-wrap mode, delay (Auto), and hold-to-cancel (On, 350 ms) to defaults.")
         }
     }
 
@@ -58,7 +59,8 @@ struct EdgeWrapSettingsControls: View {
         subtitle: String,
         value: Binding<Int>,
         in range: ClosedRange<Double>,
-        step: Double
+        step: Double,
+        zeroLabel: String? = nil
     ) -> some View {
         LabeledContent {
             HStack {
@@ -71,7 +73,7 @@ struct EdgeWrapSettingsControls: View {
                     in: range
                 )
                 .frame(width: 160)
-                Text("\(value.wrappedValue) ms")
+                Text(value.wrappedValue == 0 ? (zeroLabel ?? "0 ms") : "\(value.wrappedValue) ms")
                     .monospacedDigit()
                     .frame(width: 56, alignment: .trailing)
             }
@@ -84,7 +86,7 @@ struct EdgeWrapSettingsControls: View {
 
 #Preview {
     @Previewable @State var skipEdgeBounce = false
-    @Previewable @State var wrapDelayMilliseconds = 500
+    @Previewable @State var wrapDelayMilliseconds = 0
     @Previewable @State var holdToCancelEnabled = true
     @Previewable @State var holdDurationMilliseconds = 350
 

@@ -38,6 +38,7 @@ static uint64_t (*sWindowIteratorGetAttributes)(CFTypeRef);
 static int (*sNewTransition)(CGSConnectionID, const void *, int *);
 static int (*sInvokeTransition)(CGSConnectionID, int, float);
 static int (*sReleaseTransition)(CGSConnectionID, int);
+static bool (*sManagedDisplayIsAnimating)(CGSConnectionID, CFStringRef);
 static void (*sPerform)(id);
 
 /// Finds a symbol, including a local one, in the symbol table of a loaded image.
@@ -107,6 +108,7 @@ BOOL SLBLoad(NSString **error)
     sNewTransition = dlsym(skyLight, "SLSNewTransition");
     sInvokeTransition = dlsym(skyLight, "SLSInvokeTransition");
     sReleaseTransition = dlsym(skyLight, "SLSReleaseTransition");
+    sManagedDisplayIsAnimating = dlsym(skyLight, "SLSManagedDisplayIsAnimating");
     sPerform = FindSymbol(kSkyLightPath, kPerformSymbol);
 
     NSMutableArray *missing = [NSMutableArray array];
@@ -435,4 +437,16 @@ BOOL SLBSetMenuBarAutohide(BOOL on)
     if (!setAutohide) setAutohide = MenuBarSymbol("SLSSetMenuBarAutohideEnabled");
     if (!setAutohide || !sMainConnectionID) return NO;
     return setAutohide(sMainConnectionID(), on) == 0;
+}
+
+BOOL SLBHasManagedDisplayIsAnimating(void)
+{
+    return sMainConnectionID != NULL && sManagedDisplayIsAnimating != NULL;
+}
+
+BOOL SLBManagedDisplayIsAnimating(NSString *display)
+{
+    return (sMainConnectionID && sManagedDisplayIsAnimating && display.length > 0)
+        ? (sManagedDisplayIsAnimating(sMainConnectionID(), (__bridge CFStringRef)display) ? YES : NO)
+        : NO;
 }

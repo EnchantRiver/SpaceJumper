@@ -49,7 +49,7 @@ public final class SpaceSwitcher {
     /// Control's AX tree.
     public var usesNativeDesktopShortcuts = false
     /// Settle delay applied before posting a native desktop shortcut after a swipe.
-    public var nativeSwipeSettleDelay: TimeInterval = NativeDesktopShortcut.swipeSettleDelay
+    public var nativeSwipeSettleDelay: TimeInterval = EdgeWrapSettings.defaults.settleDelay
     /// Called on the main queue after an asynchronous Mission Control switch.
     public var onMissionControlSwitchCompleted: ((UInt64, String?) -> Void)?
     /// The most recent synchronous or asynchronous switch failure, if any.
@@ -125,6 +125,33 @@ public final class SpaceSwitcher {
         let current = currentSpace(of: display)
         guard display.spaces.contains(where: { $0.id == current }) else { return false }
         return SpaceNavigator.neighbour(of: current, in: display.spaces, direction: direction) == nil
+    }
+
+    /// Whether a swipe can be intercepted immediately at `.began` and handled in
+    /// either direction using native desktop shortcuts on a single managed display.
+    public func canInterceptSwipeViaNativeShortcuts(availableDesktopNumbers: Set<Int>) -> Bool {
+        guard usesMissionControlFallback, usesNativeDesktopShortcuts, wrapsAround else { return false }
+        let allDisplays = displays()
+        guard allDisplays.count == 1, let display = allDisplays.first, display.spaces.count > 1 else {
+            return false
+        }
+        let current = currentSpace(of: display)
+        guard let currentEntry = display.spaces.first(where: { $0.id == current }),
+              currentEntry.isDesktop else {
+            return false
+        }
+        for direction in [Direction.left, Direction.right] {
+            guard let neighbourID = SpaceNavigator.neighbour(of: current, in: display.spaces,
+                                                             direction: direction, wraps: true),
+                  let neighbourEntry = display.spaces.first(where: { $0.id == neighbourID }),
+                  neighbourEntry.isDesktop,
+                  let number = SpaceNavigator.desktopNumber(of: neighbourID, in: display.spaces),
+                  availableDesktopNumbers.contains(number)
+            else {
+                return false
+            }
+        }
+        return true
     }
 
     /// Moves one Space left or right on the active display. Returns the Space

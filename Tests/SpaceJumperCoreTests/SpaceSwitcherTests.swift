@@ -602,8 +602,8 @@ private func makeAnimatedSwitcher(current: UInt64 = 1) -> (SpaceSwitcher, FakeSe
         #expect(switcher.move(.right, afterSwipe: true) == 475)
         #expect(switcher.move(.right) == 600)
         #expect(server.calls == [
-            .nativeDesktopShortcut(475, display: "A", afterSwipe: true, settleDelay: NativeDesktopShortcut.swipeSettleDelay, suppressedEdgeBounce: false),
-            .nativeDesktopShortcut(600, display: "A", afterSwipe: false, settleDelay: NativeDesktopShortcut.swipeSettleDelay, suppressedEdgeBounce: false),
+            .nativeDesktopShortcut(475, display: "A", afterSwipe: true, settleDelay: 0.0, suppressedEdgeBounce: false),
+            .nativeDesktopShortcut(600, display: "A", afterSwipe: false, settleDelay: 0.0, suppressedEdgeBounce: false),
         ])
     }
 
@@ -629,8 +629,8 @@ private func makeAnimatedSwitcher(current: UInt64 = 1) -> (SpaceSwitcher, FakeSe
         #expect(switcher.move(.right, afterSwipe: true, suppressedEdgeBounce: true) == 475)
         #expect(switcher.move(.right, afterSwipe: true) == 600)
         #expect(server.calls == [
-            .nativeDesktopShortcut(475, display: "A", afterSwipe: true, settleDelay: NativeDesktopShortcut.swipeSettleDelay, suppressedEdgeBounce: true),
-            .nativeDesktopShortcut(600, display: "A", afterSwipe: true, settleDelay: NativeDesktopShortcut.swipeSettleDelay, suppressedEdgeBounce: false),
+            .nativeDesktopShortcut(475, display: "A", afterSwipe: true, settleDelay: 0.0, suppressedEdgeBounce: true),
+            .nativeDesktopShortcut(600, display: "A", afterSwipe: true, settleDelay: 0.0, suppressedEdgeBounce: false),
         ])
     }
 
@@ -679,5 +679,103 @@ private func makeAnimatedSwitcher(current: UInt64 = 1) -> (SpaceSwitcher, FakeSe
         #expect(completions.count == 1)
         #expect(completions[0].0 == 600)
         #expect(completions[0].1 == nil)
+    }
+
+    @Test func canInterceptSwipeViaNativeShortcutsChecksDesktopsShortcutsAndFlags() {
+        let threeDesktops: [(UInt64, Int)] = [(10, 0), (20, 0), (30, 0)]
+
+        // Single display with 3 desktops + {1, 2, 3} enabled -> true on Desktop 1, 2, and 3.
+        for current: UInt64 in [10, 20, 30] {
+            let server = FakeServer(displays: [display("A", current: current, spaces: threeDesktops)], activeDisplay: "A")
+            server.usesMissionControlFallback = true
+            let switcher = SpaceSwitcher(server: server)
+            switcher.wrapsAround = true
+            switcher.usesNativeDesktopShortcuts = true
+            #expect(switcher.canInterceptSwipeViaNativeShortcuts(availableDesktopNumbers: [1, 2, 3]))
+        }
+
+        // Also true while missionControlPending points to Desktop 3.
+        do {
+            let server = FakeServer(displays: [display("A", current: 10, spaces: threeDesktops)], activeDisplay: "A")
+            server.usesMissionControlFallback = true
+            let switcher = SpaceSwitcher(server: server)
+            switcher.wrapsAround = true
+            switcher.usesNativeDesktopShortcuts = true
+            switcher.missionControlSwitchesAsynchronously = true
+            let started = DispatchSemaphore(value: 0)
+            let release = DispatchSemaphore(value: 0)
+            server.nativeDesktopShortcutHandler = { _, _, _, _, _ in
+                started.signal()
+                release.wait()
+                return nil
+            }
+            #expect(switcher.move(.left) == 30)
+            started.wait()
+            #expect(switcher.canInterceptSwipeViaNativeShortcuts(availableDesktopNumbers: [1, 2, 3]))
+            release.signal()
+        }
+
+        // Missing shortcut ({1, 3}): false from Desktop 1 and 3 (neighbors include 2).
+        do {
+            let server = FakeServer(displays: [display("A", current: 10, spaces: threeDesktops)], activeDisplay: "A")
+            server.usesMissionControlFallback = true
+            let switcher = SpaceSwitcher(server: server)
+            switcher.wrapsAround = true
+            switcher.usesNativeDesktopShortcuts = true
+            #expect(!switcher.canInterceptSwipeViaNativeShortcuts(availableDesktopNumbers: [1, 3]))
+        }
+
+        // Full-screen neighbor -> false.
+        do {
+            let server = FakeServer(displays: [display("A", current: 475, spaces: mainSpaces)], activeDisplay: "A")
+            server.usesMissionControlFallback = true
+            let switcher = SpaceSwitcher(server: server)
+            switcher.wrapsAround = true
+            switcher.usesNativeDesktopShortcuts = true
+            #expect(!switcher.canInterceptSwipeViaNativeShortcuts(availableDesktopNumbers: [1, 2, 3]))
+        }
+
+        // Current Space is full-screen -> false.
+        do {
+            let server = FakeServer(displays: [display("A", current: 600, spaces: mainSpaces)], activeDisplay: "A")
+            server.usesMissionControlFallback = true
+            let switcher = SpaceSwitcher(server: server)
+            switcher.wrapsAround = true
+            switcher.usesNativeDesktopShortcuts = true
+            #expect(!switcher.canInterceptSwipeViaNativeShortcuts(availableDesktopNumbers: [1, 2, 3]))
+        }
+
+        // Multi-display -> false.
+        do {
+            let server = FakeServer(displays: [
+                display("A", current: 10, spaces: threeDesktops),
+                display("B", current: 40, spaces: [(40, 0), (50, 0)]),
+            ], activeDisplay: "A")
+            server.usesMissionControlFallback = true
+            let switcher = SpaceSwitcher(server: server)
+            switcher.wrapsAround = true
+            switcher.usesNativeDesktopShortcuts = true
+            #expect(!switcher.canInterceptSwipeViaNativeShortcuts(availableDesktopNumbers: [1, 2, 3]))
+        }
+
+        // wrapsAround == false -> false.
+        do {
+            let server = FakeServer(displays: [display("A", current: 10, spaces: threeDesktops)], activeDisplay: "A")
+            server.usesMissionControlFallback = true
+            let switcher = SpaceSwitcher(server: server)
+            switcher.wrapsAround = false
+            switcher.usesNativeDesktopShortcuts = true
+            #expect(!switcher.canInterceptSwipeViaNativeShortcuts(availableDesktopNumbers: [1, 2, 3]))
+        }
+
+        // usesNativeDesktopShortcuts == false -> false.
+        do {
+            let server = FakeServer(displays: [display("A", current: 10, spaces: threeDesktops)], activeDisplay: "A")
+            server.usesMissionControlFallback = true
+            let switcher = SpaceSwitcher(server: server)
+            switcher.wrapsAround = true
+            switcher.usesNativeDesktopShortcuts = false
+            #expect(!switcher.canInterceptSwipeViaNativeShortcuts(availableDesktopNumbers: [1, 2, 3]))
+        }
     }
 }

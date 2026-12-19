@@ -611,6 +611,7 @@ private func ended(velocity: Double = 0) -> DockSwipeEvent { DockSwipeEvent(phas
                 let expectedEndAction: SwipeVerdict.Action = passesEndedWithoutMotion ? .passWithoutMotion : .drop
                 #expect(interceptor.handle(ended(velocity: progress), shouldWrap: atBoundary)
                         == SwipeVerdict(expectedEndAction, switchDirection: direction))
+                #expect(!interceptor.lastSwitchWasInterceptedFromBegan)
                 #expect(!interceptor.isTracking)
                 #expect(interceptor.handleCompanionGesture() == .pass)
             }
@@ -631,6 +632,7 @@ private func ended(velocity: Double = 0) -> DockSwipeEvent { DockSwipeEvent(phas
         #expect(interceptor.handle(changed(0.3), shouldWrap: atLeftBoundary) == .pass)
         let endVerdict = interceptor.handle(ended(velocity: 2), shouldWrap: atLeftBoundary)
         #expect(endVerdict == SwipeVerdict(.pass, switchDirection: nil))
+        #expect(!interceptor.lastSwitchWasInterceptedFromBegan)
         #expect(!interceptor.isTracking)
     }
 
@@ -645,6 +647,7 @@ private func ended(velocity: Double = 0) -> DockSwipeEvent { DockSwipeEvent(phas
             #expect(interceptor.handle(began(), shouldWrap: atBoundary) == .pass)
             #expect(interceptor.handle(ended(velocity: velocity), shouldWrap: atBoundary)
                     == SwipeVerdict(.passWithoutMotion, switchDirection: direction))
+            #expect(!interceptor.lastSwitchWasInterceptedFromBegan)
             #expect(!interceptor.isTracking)
         }
     }
@@ -693,6 +696,91 @@ private func ended(velocity: Double = 0) -> DockSwipeEvent { DockSwipeEvent(phas
         isAtLeftEdge = false
         let endVerdict = interceptor.handle(ended(velocity: -1.0), shouldWrap: shouldWrap)
         #expect(endVerdict == SwipeVerdict(.passWithoutMotion, switchDirection: nil))
+        #expect(!interceptor.lastSwitchWasInterceptedFromBegan)
         #expect(!interceptor.isTracking)
+    }
+
+    @Test func suppressEdgeBounceInterceptsFromBeganOnFirstChangedInBothDirections() {
+        let atLeftBoundary: (Direction) -> Bool = { $0 == .left }
+        let canIntercept: () -> Bool = { true }
+
+        // Test both outward (.left at left edge) and inward (.right at left edge)
+        for (progress, direction) in [(-0.01, Direction.left), (0.01, Direction.right)] {
+            for passesEndedWithoutMotion in [true, false] {
+                var interceptor = SwipeInterceptor(
+                    passesEndedWithoutMotion: passesEndedWithoutMotion,
+                    mode: .suppressEdgeBounceWrapAround
+                )
+
+                #expect(interceptor.handle(began(), shouldWrap: atLeftBoundary, canInterceptWithoutDock: canIntercept) == .drop)
+                #expect(interceptor.isTracking)
+                #expect(interceptor.handleCompanionGesture() == .drop)
+                #expect(interceptor.handle(changed(0), shouldWrap: atLeftBoundary, canInterceptWithoutDock: canIntercept) == .drop)
+                #expect(interceptor.handle(changed(progress), shouldWrap: atLeftBoundary, canInterceptWithoutDock: canIntercept)
+                        == SwipeVerdict(.drop, switchDirection: direction))
+                #expect(interceptor.lastSwitchWasInterceptedFromBegan)
+                #expect(interceptor.handle(changed(progress * 2), shouldWrap: atLeftBoundary, canInterceptWithoutDock: canIntercept) == .drop)
+                #expect(interceptor.handleCompanionGesture() == .drop)
+
+                let expectedEndAction: SwipeVerdict.Action = passesEndedWithoutMotion ? .passWithoutMotion : .drop
+                #expect(interceptor.handle(ended(velocity: progress), shouldWrap: atLeftBoundary, canInterceptWithoutDock: canIntercept)
+                        == SwipeVerdict(expectedEndAction, switchDirection: nil))
+                #expect(!interceptor.isTracking)
+                #expect(interceptor.handleCompanionGesture() == .pass)
+            }
+        }
+    }
+
+    @Test func suppressEdgeBounceInterceptedFromBeganFastFlickSwitchesOnEndedVelocity() {
+        let canIntercept: () -> Bool = { true }
+        for (velocity, direction) in [(-2.5, Direction.left), (2.5, Direction.right)] {
+            var interceptor = SwipeInterceptor(
+                passesEndedWithoutMotion: true,
+                mode: .suppressEdgeBounceWrapAround
+            )
+
+            #expect(interceptor.handle(began(), canInterceptWithoutDock: canIntercept) == .drop)
+            #expect(interceptor.isTracking)
+            #expect(interceptor.handleCompanionGesture() == .drop)
+            #expect(interceptor.handle(ended(velocity: velocity), canInterceptWithoutDock: canIntercept)
+                    == SwipeVerdict(.passWithoutMotion, switchDirection: direction))
+            #expect(interceptor.lastSwitchWasInterceptedFromBegan)
+            #expect(!interceptor.isTracking)
+            #expect(interceptor.handleCompanionGesture() == .pass)
+        }
+    }
+
+    @Test func suppressEdgeBounceInterceptedFromBeganCancelledDropsAndResets() {
+        let canIntercept: () -> Bool = { true }
+        var interceptor = SwipeInterceptor(
+            passesEndedWithoutMotion: true,
+            mode: .suppressEdgeBounceWrapAround
+        )
+
+        #expect(interceptor.handle(began(), canInterceptWithoutDock: canIntercept) == .drop)
+        #expect(interceptor.handle(changed(-0.05), canInterceptWithoutDock: canIntercept)
+                == SwipeVerdict(.drop, switchDirection: .left))
+        #expect(interceptor.lastSwitchWasInterceptedFromBegan)
+        #expect(interceptor.handle(DockSwipeEvent(phase: .cancelled), canInterceptWithoutDock: canIntercept) == .drop)
+        #expect(!interceptor.lastSwitchWasInterceptedFromBegan)
+        #expect(!interceptor.isTracking)
+        #expect(interceptor.handleCompanionGesture() == .pass)
+        #expect(interceptor.handle(changed(-0.2), canInterceptWithoutDock: canIntercept) == .pass)
+    }
+
+    @Test func suppressEdgeBounceInterceptedFromBeganLeftToDockPassesThrough() {
+        let canIntercept: () -> Bool = { true }
+        var interceptor = SwipeInterceptor(
+            passesEndedWithoutMotion: true,
+            mode: .suppressEdgeBounceWrapAround
+        )
+
+        #expect(interceptor.handle(began(), leftToDock: true, canInterceptWithoutDock: canIntercept) == .pass)
+        #expect(!interceptor.lastSwitchWasInterceptedFromBegan)
+        #expect(!interceptor.isTracking)
+        #expect(interceptor.handleCompanionGesture() == .pass)
+        #expect(interceptor.handle(changed(-0.2), canInterceptWithoutDock: canIntercept) == .pass)
+        #expect(interceptor.handle(ended(velocity: -2), canInterceptWithoutDock: canIntercept) == .pass)
+        #expect(!interceptor.lastSwitchWasInterceptedFromBegan)
     }
 }

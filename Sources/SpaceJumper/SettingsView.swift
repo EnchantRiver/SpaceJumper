@@ -59,11 +59,6 @@ private struct SpacesPane: View {
                                 Button("Request Event Posting…") { model.requestNativePostingAccess() }
                             }
                         }
-                        EdgeWrapSettingsControls(
-                            wrapDelayMilliseconds: $model.nativeSwipeWrapDelayMilliseconds,
-                            holdToCancelEnabled: $model.wrapHoldCancelEnabled,
-                            holdDurationMilliseconds: $model.wrapHoldCancelMilliseconds
-                        )
                     }
                 } header: {
                     Text("Desktop shortcuts")
@@ -79,36 +74,43 @@ private struct SpacesPane: View {
                 }
             }
             Section {
-                if model.usesMissionControlFallback {
-                    Label("Mission Control uses its own animation; these transition settings apply only to the direct SkyLight path.", systemImage: "info.circle")
-                        .foregroundStyle(.secondary)
-                }
-                LabeledContent {
-                    HStack {
-                        // No `step`: it draws a tick per step. The value is rounded
-                        // to 10 ms instead.
-                        Slider(value: Binding(
-                            get: { Double(model.animationMilliseconds) },
-                            set: { model.animationMilliseconds = Int(($0 / 10).rounded()) * 10 }),
-                               in: 0...500)
-                            .frame(width: 160)
-                        Text(model.animationMilliseconds == 0 ? "Off" : "\(model.animationMilliseconds) ms")
-                            .monospacedDigit()
-                            .frame(width: 56, alignment: .trailing)
+                if !model.usesMissionControlFallback {
+                    LabeledContent {
+                        HStack {
+                            // No `step`: it draws a tick per step. The value is rounded
+                            // to 10 ms instead.
+                            Slider(value: Binding(
+                                get: { Double(model.animationMilliseconds) },
+                                set: { model.animationMilliseconds = Int(($0 / 10).rounded()) * 10 }),
+                                   in: 0...500)
+                                .frame(width: 160)
+                            Text(model.animationMilliseconds == 0 ? "Off" : "\(model.animationMilliseconds) ms")
+                                .monospacedDigit()
+                                .frame(width: 56, alignment: .trailing)
+                        }
+                    } label: {
+                        Text("Duration")
+                        Text("How long a switch takes, for the shortcuts, swipes and ⌘Tab. Off switches at once.")
                     }
-                } label: {
-                    Text("Duration")
-                    Text(model.usesMissionControlFallback
-                         ? "Not used by Mission Control fallback switches."
-                         : "How long a switch takes, for the shortcuts, swipes and ⌘Tab. Off switches at once.")
                 }
                 Toggle(isOn: $model.wrapsAround) {
                     Text("Wrap around from the last Space to the first")
                     Text("For \(prefix)← \(prefix)→ and trackpad swipes. macOS stops at the first and last Space.")
                 }
-                Toggle(isOn: $model.followsReduceMotion) {
-                    Text("Cross-fade when Reduce motion is on")
-                    Text("Turn it off to keep the slide while Reduce motion stays on for the rest of macOS.")
+                if model.usesMissionControlFallback && model.wrapsAround {
+                    EdgeWrapSettingsControls(
+                        showsWrapDelay: model.useNativeDesktopShortcuts,
+                        wrapDelayMilliseconds: $model.nativeSwipeWrapDelayMilliseconds,
+                        holdToCancelEnabled: $model.wrapHoldCancelEnabled,
+                        holdDurationMilliseconds: $model.wrapHoldCancelMilliseconds,
+                        onRestoreDefaults: { model.restoreEdgeWrapDefaults() }
+                    )
+                }
+                if !model.usesMissionControlFallback {
+                    Toggle(isOn: $model.followsReduceMotion) {
+                        Text("Cross-fade when Reduce motion is on")
+                        Text("Turn it off to keep the slide while Reduce motion stays on for the rest of macOS.")
+                    }
                 }
                 LabeledContent {
                     HStack {
@@ -118,7 +120,11 @@ private struct SpacesPane: View {
                 } label: {
                     Label {
                         Text("Reduce motion")
-                        Text(model.macOSSettings.reduceMotionExplanation(followingReduceMotion: model.followsReduceMotion))
+                        Text(model.usesMissionControlFallback
+                             ? (model.macOSSettings.reducesMotion
+                                ? "macOS cross-fades between Spaces instead of sliding."
+                                : "macOS slides between Spaces. With Reduce motion on, it cross-fades instead.")
+                             : model.macOSSettings.reduceMotionExplanation(followingReduceMotion: model.followsReduceMotion))
                     } icon: {
                         Image(systemName: "info.circle")
                     }
@@ -160,14 +166,15 @@ private struct SpacesPane: View {
                                       onEnd: { model.endRecording() },
                                       onRecord: { model.record($0, for: .previousSpace) })
                             .frame(width: 130, height: 22)
-                        Button {
-                            model.removePreviousSpaceShortcut()
-                        } label: {
-                            Image(systemName: "minus.circle")
+                        if model.previousSpaceShortcut != nil {
+                            Button {
+                                model.removePreviousSpaceShortcut()
+                            } label: {
+                                Image(systemName: "minus.circle")
+                            }
+                            .buttonStyle(.borderless)
+                            .help("Remove the shortcut")
                         }
-                        .buttonStyle(.borderless)
-                        .disabled(model.previousSpaceShortcut == nil)
-                        .help("Remove the shortcut")
                     }
                 } label: {
                     Text("Go to the previous Space")
@@ -228,11 +235,12 @@ private struct SpacesPane: View {
                     Label("SpaceJumper is leaving trackpad swipes to macOS.", systemImage: "info.circle")
                         .foregroundStyle(.secondary)
                 }
-                Toggle(isOn: $model.swipesEnabled) {
-                    Text("Switch instantly on trackpad swipes")
-                    Text("Swiping left or right between Spaces")
+                if !model.usesMissionControlFallback {
+                    Toggle(isOn: $model.swipesEnabled) {
+                        Text("Switch instantly on trackpad swipes")
+                        Text("Swiping left or right between Spaces")
+                    }
                 }
-                .disabled(model.usesMissionControlFallback)
                 LabeledContent {
                     HStack {
                         if let setting = model.macOSSettings.swipeSetting {
@@ -269,7 +277,7 @@ private struct SpacesPane: View {
                 Text("Trackpad")
             } footer: {
                 Text(model.usesMissionControlFallback
-                     ? "With “Use macOS desktop shortcuts” on, SpaceJumper posts your enabled Ctrl+numbers instead of Mission Control's AX controls, and Wrap around's edge detection needs Input Monitoring, not AX. Other swipes stay native to macOS and the instant swipe toggle stays off. Without native shortcuts, AX switching may be unavailable if Accessibility access is missing or Mission Control's controls change."
+                     ? "With “Use macOS desktop shortcuts” on, SpaceJumper posts your enabled Ctrl+numbers instead of Mission Control's AX controls, and Wrap around's edge detection needs Input Monitoring, not AX. Ordinary trackpad swipes stay native to macOS. Without native shortcuts, AX switching may be unavailable if Accessibility access is missing or Mission Control's controls change."
                      : "Turn it off to keep macOS's swipe with its animation; SpaceJumper then needs no Accessibility access.")
                     .foregroundStyle(.secondary)
                     .formFooter()
@@ -322,10 +330,11 @@ private struct AppsPane: View {
                              : "\(unchecked.count == 1 ? "1 shortcut is" : "\(unchecked.count) shortcuts are") not checked against other apps: checking needs Accessibility access.")
                             .foregroundStyle(.secondary)
                         Spacer()
-                        Button(unchecked.count == 1 ? "Check" : "Check All") {
-                            unchecked.forEach { model.probe(.app($0.bundleIdentifier)) }
+                        if GestureTap.hasAccessibilityPermission {
+                            Button(unchecked.count == 1 ? "Check" : "Check All") {
+                                unchecked.forEach { model.probe(.app($0.bundleIdentifier)) }
+                            }
                         }
-                        .disabled(!GestureTap.hasAccessibilityPermission)
                     }
                 }
                 ForEach(model.appShortcuts) { shortcut in
@@ -703,23 +712,26 @@ private struct GeneralPane: View {
                     Text("Show")
                     Text(indicatorExplanation)
                 }
-                Toggle(isOn: $model.menuBarUnderlinesActiveDisplay) {
-                    Text("Underline the Space of the active display")
-                    Text("With more than one display: the display where you last clicked, activated an app or switched Spaces.")
+                if model.menuBarIndicator != .currentSpace {
+                    Toggle(isOn: $model.menuBarUnderlinesActiveDisplay) {
+                        Text("Underline the Space of the active display")
+                        Text("With more than one display: the display where you last clicked, activated an app or switched Spaces.")
+                    }
                 }
-                .disabled(model.menuBarIndicator == .currentSpace)
                 Picker("Frame", selection: $model.menuBarFrame) {
                     ForEach(MenuBarFrame.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
-                Picker("Shape", selection: $model.menuBarFrameShape) {
-                    ForEach(MenuBarFrameShape.allCases, id: \.self) { Text($0.title).tag($0) }
+                if model.menuBarFrame != .none {
+                    Picker("Shape", selection: $model.menuBarFrameShape) {
+                        ForEach(MenuBarFrameShape.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
                 }
-                .disabled(model.menuBarFrame == .none)
-                Toggle(isOn: $model.menuBarShowsSpaceName) {
-                    Text("Show the name of full-screen Spaces")
-                    Text("The name Mission Control shows: the app, or both apps in split view. Desktops show their number alone.")
+                if model.menuBarIndicator == .currentSpace {
+                    Toggle(isOn: $model.menuBarShowsSpaceName) {
+                        Text("Show the name of full-screen Spaces")
+                        Text("The name Mission Control shows: the app, or both apps in split view. Desktops show their number alone.")
+                    }
                 }
-                .disabled(model.menuBarIndicator != .currentSpace)
             } header: {
                 Text("Menu Bar")
             } footer: {

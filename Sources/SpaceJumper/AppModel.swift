@@ -85,7 +85,7 @@ final class AppModel: ObservableObject {
     /// in milliseconds (0 ... 700).
     @Published var nativeSwipeWrapDelayMilliseconds: Int {
         didSet {
-            let clamped = min(max(nativeSwipeWrapDelayMilliseconds, 0), 700)
+            let clamped = EdgeWrapSettings.clampWrapDelay(nativeSwipeWrapDelayMilliseconds)
             if nativeSwipeWrapDelayMilliseconds != clamped {
                 nativeSwipeWrapDelayMilliseconds = clamped
                 return
@@ -105,7 +105,7 @@ final class AppModel: ObservableObject {
     /// in milliseconds (200 ... 800).
     @Published var wrapHoldCancelMilliseconds: Int {
         didSet {
-            let clamped = min(max(wrapHoldCancelMilliseconds, 200), 800)
+            let clamped = EdgeWrapSettings.clampHoldCancel(wrapHoldCancelMilliseconds)
             if wrapHoldCancelMilliseconds != clamped {
                 wrapHoldCancelMilliseconds = clamped
                 return
@@ -317,13 +317,13 @@ final class AppModel: ObservableObject {
                                      Key.menuBarRevealsSooner: false,
                                      Key.menuBarRevealWait: 0,
                                      Key.useNativeDesktopShortcuts: false,
-                                     Key.nativeSwipeWrapDelay: 500,
-                                     Key.wrapHoldCancelEnabled: true,
-                                     Key.wrapHoldCancelMilliseconds: 350])
+                                     Key.nativeSwipeWrapDelay: EdgeWrapSettings.defaultWrapDelayMilliseconds,
+                                     Key.wrapHoldCancelEnabled: EdgeWrapSettings.defaultHoldCancelEnabled,
+                                     Key.wrapHoldCancelMilliseconds: EdgeWrapSettings.defaultHoldCancelMilliseconds])
         useNativeDesktopShortcuts = defaults.bool(forKey: Key.useNativeDesktopShortcuts)
-        nativeSwipeWrapDelayMilliseconds = min(max(defaults.integer(forKey: Key.nativeSwipeWrapDelay), 0), 700)
+        nativeSwipeWrapDelayMilliseconds = EdgeWrapSettings.clampWrapDelay(defaults.integer(forKey: Key.nativeSwipeWrapDelay))
         wrapHoldCancelEnabled = defaults.bool(forKey: Key.wrapHoldCancelEnabled)
-        wrapHoldCancelMilliseconds = min(max(defaults.integer(forKey: Key.wrapHoldCancelMilliseconds), 200), 800)
+        wrapHoldCancelMilliseconds = EdgeWrapSettings.clampHoldCancel(defaults.integer(forKey: Key.wrapHoldCancelMilliseconds))
         spaceModifiers = SpaceModifiers.stored(modifiers: defaults.object(forKey: Key.spaceModifiers) as? Int,
                                                legacyPrefix: defaults.string(forKey: Key.modifierPrefix))
         arrowKeysEnabled = defaults.bool(forKey: Key.arrowKeys)
@@ -455,6 +455,13 @@ final class AppModel: ObservableObject {
                 self?.updateForceTap()
             }
         }
+    }
+
+    func restoreEdgeWrapDefaults() {
+        let defaults = EdgeWrapSettings.defaults
+        nativeSwipeWrapDelayMilliseconds = defaults.wrapDelayMilliseconds
+        wrapHoldCancelEnabled = defaults.holdCancelEnabled
+        wrapHoldCancelMilliseconds = defaults.holdCancelMilliseconds
     }
 
     /// Whether SpaceJumper switches when an app is activated: the setting is

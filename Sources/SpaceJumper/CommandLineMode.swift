@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import SpaceJumperCore
 
@@ -18,6 +19,7 @@ enum CommandLineMode {
         } catch {
             fail("\(error)")
         }
+        switcher.usesNativeDesktopShortcuts = UserDefaults.standard.bool(forKey: "useNativeDesktopShortcuts")
 
         switch command {
         case .list:
@@ -46,7 +48,16 @@ enum CommandLineMode {
 
     private static func list(_ switcher: SpaceSwitcher) {
         if switcher.usesMissionControlFallback {
-            print("switching: Mission Control AX fallback (native trackpad swipes remain with macOS)")
+            if switcher.usesNativeDesktopShortcuts {
+                let numbers = NativeDesktopShortcut.availableNumbers().sorted()
+                let numbersText = numbers.isEmpty
+                    ? "none enabled"
+                    : numbers.map { "⌃\($0)" }.joined(separator: ", ")
+                let postText = CGPreflightPostEventAccess() ? "allowed" : "not allowed"
+                print("switching: native desktop shortcuts (system desktop shortcuts: \(numbersText); event posting: \(postText))")
+            } else {
+                print("switching: Mission Control AX fallback (native trackpad swipes remain with macOS)")
+            }
         }
         let active = switcher.activeDisplay()?.identifier
         for display in switcher.displays() {

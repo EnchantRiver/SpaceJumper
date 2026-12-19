@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 @testable import SpaceJumperCore
 
@@ -10,6 +11,7 @@ private final class FakeServer: SpaceServer {
         case hide([UInt64])
         case offset(UInt64, x: Double)
         case missionControl(UInt64, display: String)
+        case nativeDesktopShortcut(UInt64, display: String, afterSwipe: Bool)
         case freeze
         case dissolve(Int32, duration: Double)
     }
@@ -18,6 +20,8 @@ private final class FakeServer: SpaceServer {
     var activeDisplay: String?
     var usesMissionControlFallback = false
     var missionControlError: String?
+    var nativeDesktopShortcutHandler: ((UInt64, DisplaySpaces, Bool, @escaping @Sendable () -> Bool) -> String?)?
+    private let callsLock = OSAllocatedUnfairLock(initialState: [Call]())
     /// The display under the pointer; nil as if it had none.
     var pointer: String?
     var shortcuts: [SystemShortcut] = []
@@ -26,28 +30,41 @@ private final class FakeServer: SpaceServer {
     /// (shortcut, key code, flags) that WindowServer would trigger.
     var triggers: Set<String> = []
     private(set) var matchQueries: [(id: Int32, keyCode: Int, flags: UInt64)] = []
-    private(set) var calls: [Call] = []
+    var calls: [Call] { callsLock.withLock { $0 } }
 
     init(displays: [[String: Any]], activeDisplay: String?) {
         self.displays = displays
         self.activeDisplay = activeDisplay
     }
 
+    private func record(_ call: Call) {
+        callsLock.withLock { $0.append(call) }
+    }
+
     func managedDisplaySpaces() -> [[String: Any]] { displays }
     func activeMenuBarDisplay() -> String? { activeDisplay }
     func switchSpaceViaMissionControl(_ space: UInt64, on display: DisplaySpaces) -> String? {
-        calls.append(.missionControl(space, display: display.identifier))
+        record(.missionControl(space, display: display.identifier))
         return missionControlError
     }
+    func switchSpaceViaNativeDesktopShortcut(
+        _ space: UInt64,
+        on display: DisplaySpaces,
+        afterSwipe: Bool,
+        isCancelled: @escaping @Sendable () -> Bool
+    ) -> String? {
+        record(.nativeDesktopShortcut(space, display: display.identifier, afterSwipe: afterSwipe))
+        return nativeDesktopShortcutHandler?(space, display, afterSwipe, isCancelled)
+    }
     func pointerDisplay() -> String? { pointer }
-    func showSpaces(_ spaces: [UInt64]) { calls.append(.show(spaces)) }
-    func setCurrentSpace(_ space: UInt64, display: String) { calls.append(.setCurrent(space, display: display)) }
-    func hideSpaces(_ spaces: [UInt64]) { calls.append(.hide(spaces)) }
-    func setSpaceOffset(_ space: UInt64, x: Double) { calls.append(.offset(space, x: x)) }
+    func showSpaces(_ spaces: [UInt64]) { record(.show(spaces)) }
+    func setCurrentSpace(_ space: UInt64, display: String) { record(.setCurrent(space, display: display)) }
+    func hideSpaces(_ spaces: [UInt64]) { record(.hide(spaces)) }
+    func setSpaceOffset(_ space: UInt64, x: Double) { record(.offset(space, x: x)) }
     /// The freeze handle `freezeScreen` returns; nil as if WindowServer refused.
     var freezeHandle: Int32? = 7
-    func freezeScreen() -> Int32? { calls.append(.freeze); return freezeHandle }
-    func dissolveScreen(_ freeze: Int32, duration: TimeInterval) { calls.append(.dissolve(freeze, duration: duration)) }
+    func freezeScreen() -> Int32? { record(.freeze); return freezeHandle }
+    func dissolveScreen(_ freeze: Int32, duration: TimeInterval) { record(.dissolve(freeze, duration: duration)) }
     func displayWidth(_ display: String) -> Double { 1000 }
     func windows(ofProcess pid: Int32) -> [AppWindow] { appWindows[pid] ?? [] }
     func enabledSystemShortcuts() -> [SystemShortcut] { shortcuts }
@@ -567,5 +584,65 @@ private func makeAnimatedSwitcher(current: UInt64 = 1) -> (SpaceSwitcher, FakeSe
         #expect(switcher.goToSpace(numbered: 2) == nil)
         #expect(switcher.lastSpaceSwitchingError == server.missionControlError)
         #expect(server.calls == [.missionControl(475, display: "A")])
+    }
+
+    @Test func moveForwardsAfterSwipeFlagToNativeDesktopShortcut() {
+        let (switcher, server, _) = makeSwitcher()
+        server.usesMissionControlFallback = true
+        switcher.usesNativeDesktopShortcuts = true
+
+        #expect(switcher.move(.right, afterSwipe: true) == 475)
+        #expect(switcher.move(.right) == 600)
+        #expect(server.calls == [
+            .nativeDesktopShortcut(475, display: "A", afterSwipe: true),
+            .nativeDesktopShortcut(600, display: "A", afterSwipe: false),
+        ])
+    }
+
+    @MainActor
+    @Test func asynchronousNativeDesktopShortcutSupersedesEarlierRequest() async {
+        let (switcher, server, _) = makeSwitcher()
+        server.usesMissionControlFallback = true
+        switcher.usesNativeDesktopShortcuts = true
+        switcher.missionControlSwitchesAsynchronously = true
+
+        let firstStarted = DispatchSemaphore(value: 0)
+        let allowFirstToFinish = DispatchSemaphore(value: 0)
+        let firstCancelled = OSAllocatedUnfairLock(initialState: false)
+        let secondCancelled = OSAllocatedUnfairLock(initialState: true)
+
+        server.nativeDesktopShortcutHandler = { space, _, _, isCancelled in
+            if space == 475 {
+                firstStarted.signal()
+                allowFirstToFinish.wait()
+                firstCancelled.withLock { $0 = isCancelled() }
+                return "Superseded switch failed."
+            }
+            secondCancelled.withLock { $0 = isCancelled() }
+            return nil
+        }
+
+        var completions: [(UInt64, String?)] = []
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            switcher.onMissionControlSwitchCompleted = { space, error in
+                completions.append((space, error))
+                if space == 600 {
+                    continuation.resume()
+                }
+            }
+
+            #expect(switcher.move(.right) == 475)
+            firstStarted.wait()
+
+            #expect(switcher.move(.right) == 600)
+            allowFirstToFinish.signal()
+        }
+
+        #expect(firstCancelled.withLock { $0 })
+        #expect(!secondCancelled.withLock { $0 })
+        #expect(switcher.lastSpaceSwitchingError == nil)
+        #expect(completions.count == 1)
+        #expect(completions[0].0 == 600)
+        #expect(completions[0].1 == nil)
     }
 }

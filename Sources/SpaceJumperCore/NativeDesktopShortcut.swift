@@ -27,10 +27,23 @@ public enum NativeDesktopShortcut {
         | CGEventFlags.maskHelp.rawValue
         | CGEventFlags.maskNumericPad.rawValue
 
-    private static let switchTimeout: TimeInterval = 2.0
-    private static let pollInterval: TimeInterval = 0.05
+    /// Marker stored in `CGEventSource.userData` and `.eventSourceUserData` (`"SPJN"`).
+    public static let eventSourceMarker: Int64 = 0x5350_4A4E
+    public static let swipeSettleDelay: TimeInterval = 0.65
+    public static let retryInterval: TimeInterval = 0.45
+    public static let maxPostAttempts: Int = 2
+    public static let keyEventInterval: TimeInterval = 0.015
+    public static let switchTimeout: TimeInterval = 2.0
+    public static let pollInterval: TimeInterval = 0.05
     public static let modifierReleaseTimeout: TimeInterval = 0.5
     public static let modifierReleasePollInterval: TimeInterval = 0.01
+
+    public enum PlannedKeyEvent: Equatable, Sendable {
+        case controlDown(flags: UInt64)
+        case keyDown(keyCode: Int, flags: UInt64)
+        case keyUp(keyCode: Int, flags: UInt64)
+        case controlUp
+    }
 
     /// Returns the desktop numbers (1…9) whose native macOS "Switch to Desktop N"
     /// shortcut is currently enabled, unambiguously mapped to exact Control + top-row digit,
@@ -43,18 +56,21 @@ public enum NativeDesktopShortcut {
         }
     }
 
-    /// Switches to `target` on `display` by posting one synthetic CGEvent pair to the
+    /// Switches to `target` on `display` by posting one synthetic CGEvent sequence to the
     /// enabled native `WorkspacesN` shortcut, then bounded-polling `display.current`.
     /// Returns `nil` on confirmed success, or a clear error message otherwise.
-    public static func switchTo(_ target: UInt64, on display: DisplaySpaces) -> String? {
+    public static func switchTo(
+        _ target: UInt64,
+        on display: DisplaySpaces,
+        afterSwipe: Bool = false,
+        isCancelled: @escaping @Sendable () -> Bool = { false }
+    ) -> String? {
         if let loadError = ensureSkyLightLoaded() {
             return loadError
         }
         guard CGPreflightPostEventAccess() else {
             return "Native desktop shortcut switching needs Post Event access; no Space was changed."
         }
-
-        _ = waitForConflictingModifiersToRelease()
 
         let managedDisplays = queryManagedDisplays()
         let number: Int
@@ -76,53 +92,175 @@ public enum NativeDesktopShortcut {
             return error.message
         }
 
-        if managedDisplays[0].current == target {
+        let initialSpace = managedDisplays[0].current
+        if initialSpace == target {
             return nil
         }
 
-        let physicalFlags = CGEventSource.flagsState(.hidSystemState).rawValue
-        if hasConflictingModifiers(physicalFlags) {
-            return "Conflicting modifier keys are currently pressed; no Space was changed."
+        return executeSwitch(
+            target: target,
+            on: display,
+            shortcutNumber: number,
+            shortcut: shortcut,
+            initialSpace: initialSpace,
+            afterSwipe: afterSwipe,
+            isCancelled: isCancelled,
+            currentDisplays: queryManagedDisplays,
+            currentFlags: { CGEventSource.flagsState(.hidSystemState).rawValue },
+            waitForModifiersToRelease: { waitForConflictingModifiersToRelease() },
+            postShortcut: { postedShortcut, physicalFlags in
+                postControlDigitShortcut(
+                    keyCode: postedShortcut.keyCode,
+                    flags: postedShortcut.flags,
+                    physicalFlags: physicalFlags
+                )
+            },
+            now: { ProcessInfo.processInfo.systemUptime },
+            sleep: { Thread.sleep(forTimeInterval: $0) }
+        )
+    }
+
+    // MARK: - Pure Event Planning & Orchestration Helpers (Exposed for Tests)
+
+    /// Plans the ordered sequence of key/modifier events for posting a Control+digit shortcut.
+    public static func planKeyEvents(keyCode: Int, flags: UInt64, physicalFlags: UInt64) -> [PlannedKeyEvent] {
+        let controlAlreadyHeld = (physicalFlags & standardControlFlags) != 0
+        if !controlAlreadyHeld {
+            return [
+                .controlDown(flags: flags),
+                .keyDown(keyCode: keyCode, flags: flags),
+                .keyUp(keyCode: keyCode, flags: flags),
+                .controlUp,
+            ]
+        }
+        return [
+            .keyDown(keyCode: keyCode, flags: flags),
+            .keyUp(keyCode: keyCode, flags: flags),
+        ]
+    }
+
+    /// Injectable switch orchestrator supporting post-swipe settle delay, cancellation,
+    /// modifier waiting, retry, and bounded WindowServer polling.
+    public static func executeSwitch(
+        target: UInt64,
+        on display: DisplaySpaces,
+        shortcutNumber: Int,
+        shortcut: SystemShortcut,
+        initialSpace: UInt64,
+        afterSwipe: Bool,
+        initialDelay: TimeInterval = swipeSettleDelay,
+        retryInterval: TimeInterval = retryInterval,
+        timeout: TimeInterval = switchTimeout,
+        pollInterval: TimeInterval = pollInterval,
+        maxAttempts: Int = maxPostAttempts,
+        isCancelled: () -> Bool = { false },
+        currentDisplays: () -> [DisplaySpaces],
+        currentFlags: () -> UInt64,
+        waitForModifiersToRelease: () -> Bool = { true },
+        postShortcut: (SystemShortcut, UInt64) -> Bool,
+        now: () -> TimeInterval,
+        sleep: (TimeInterval) -> Void
+    ) -> String? {
+        let stepInterval = max(pollInterval, 0.001)
+        let attempts = max(1, maxAttempts)
+
+        enum DisplayState {
+            case targetReached
+            case unchanged
+            case changed(reported: String)
         }
 
-        guard let source = CGEventSource(stateID: .privateState),
-              let keyDown = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(shortcut.keyCode), keyDown: true),
-              let keyUp = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(shortcut.keyCode), keyDown: false)
-        else {
-            return "Could not create keyboard events for ⌃\(number); no Space was changed."
-        }
-
-        let flags = CGEventFlags(rawValue: shortcut.flags)
-        keyDown.flags = flags
-        keyUp.flags = flags
-        keyDown.post(tap: .cghidEventTap)
-        keyUp.post(tap: .cghidEventTap)
-
-        let deadline = Date().addingTimeInterval(switchTimeout)
-        repeat {
-            let currentDisplays = queryManagedDisplays()
-            if currentDisplays.count == 1,
-               currentDisplays[0].identifier == display.identifier,
-               currentDisplays[0].current == target {
-                return nil
+        func inspect(_ displays: [DisplaySpaces]) -> DisplayState {
+            if displays.count == 1 && displays[0].identifier == display.identifier {
+                let current = displays[0].current
+                if current == target {
+                    return .targetReached
+                }
+                if current != initialSpace {
+                    return .changed(reported: String(current))
+                }
+                return .unchanged
             }
-            Thread.sleep(forTimeInterval: pollInterval)
-        } while Date() < deadline
+            return .changed(reported: "unavailable")
+        }
 
-        let finalDisplays = queryManagedDisplays()
-        if finalDisplays.count == 1,
-           finalDisplays[0].identifier == display.identifier,
-           finalDisplays[0].current == target {
+        if afterSwipe && initialDelay > 0 {
+            let settleDeadline = now() + initialDelay
+            while true {
+                if isCancelled() {
+                    return "Native desktop shortcut switch to Space \(target) was cancelled."
+                }
+                switch inspect(currentDisplays()) {
+                case .targetReached:
+                    return nil
+                case .changed:
+                    return "The active Space changed before ⌃\(shortcutNumber) was posted; no Space was changed."
+                case .unchanged:
+                    break
+                }
+                let remaining = settleDeadline - now()
+                guard remaining > 0 else { break }
+                sleep(min(stepInterval, remaining))
+            }
+        }
+
+        for attempt in 1...attempts {
+            if isCancelled() {
+                return "Native desktop shortcut switch to Space \(target) was cancelled."
+            }
+            _ = waitForModifiersToRelease()
+            if isCancelled() {
+                return "Native desktop shortcut switch to Space \(target) was cancelled."
+            }
+
+            let physicalFlags = currentFlags()
+            if hasConflictingModifiers(physicalFlags) {
+                return "Conflicting modifier keys are currently pressed; no Space was changed."
+            }
+
+            switch inspect(currentDisplays()) {
+            case .targetReached:
+                return nil
+            case .changed:
+                return "The active Space changed before ⌃\(shortcutNumber) was posted; no Space was changed."
+            case .unchanged:
+                break
+            }
+
+            guard postShortcut(shortcut, physicalFlags) else {
+                return "Could not create keyboard events for ⌃\(shortcutNumber); no Space was changed."
+            }
+
+            let waitDuration = attempt < attempts ? max(retryInterval, 0) : max(timeout, 0)
+            let deadline = now() + waitDuration
+            while true {
+                switch inspect(currentDisplays()) {
+                case .targetReached:
+                    return nil
+                case .changed(let reported):
+                    return "WindowServer did not confirm Space \(target) on display \(display.identifier) after posting ⌃\(shortcutNumber) (it reports \(reported))."
+                case .unchanged:
+                    break
+                }
+                if isCancelled() {
+                    return "Native desktop shortcut switch to Space \(target) was cancelled."
+                }
+                let remaining = deadline - now()
+                if remaining <= 0 {
+                    break
+                }
+                sleep(min(stepInterval, remaining))
+            }
+        }
+
+        switch inspect(currentDisplays()) {
+        case .targetReached:
             return nil
+        case .unchanged:
+            return "WindowServer did not confirm Space \(target) on display \(display.identifier) after posting ⌃\(shortcutNumber) (it reports \(initialSpace))."
+        case .changed(let reported):
+            return "WindowServer did not confirm Space \(target) on display \(display.identifier) after posting ⌃\(shortcutNumber) (it reports \(reported))."
         }
-
-        let reported: String
-        if finalDisplays.count == 1, finalDisplays[0].identifier == display.identifier {
-            reported = String(finalDisplays[0].current)
-        } else {
-            reported = "unavailable"
-        }
-        return "WindowServer did not confirm Space \(target) on display \(display.identifier) after posting ⌃\(number) (it reports \(reported))."
     }
 
     // MARK: - Pure Mapping Helpers (Exposed for Tests)
@@ -282,6 +420,65 @@ public enum NativeDesktopShortcut {
     }
 
     // MARK: - Private SkyLight Helpers
+
+    private static func postControlDigitShortcut(keyCode: Int, flags: UInt64, physicalFlags: UInt64) -> Bool {
+        let source = CGEventSource(stateID: .hidSystemState) ?? CGEventSource(stateID: .combinedSessionState)
+        source?.userData = eventSourceMarker
+
+        let plan = planKeyEvents(keyCode: keyCode, flags: flags, physicalFlags: physicalFlags)
+        var events: [(PlannedKeyEvent, CGEvent)] = []
+        events.reserveCapacity(plan.count)
+
+        for step in plan {
+            let event: CGEvent?
+            switch step {
+            case .controlDown(let eventFlags):
+                let e = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_Control), keyDown: true)
+                e?.type = .flagsChanged
+                e?.flags = CGEventFlags(rawValue: eventFlags)
+                e?.setIntegerValueField(.eventSourceUserData, value: eventSourceMarker)
+                event = e
+            case .keyDown(let code, let eventFlags):
+                let e = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(code), keyDown: true)
+                e?.flags = CGEventFlags(rawValue: eventFlags)
+                e?.setIntegerValueField(.eventSourceUserData, value: eventSourceMarker)
+                event = e
+            case .keyUp(let code, let eventFlags):
+                let e = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(code), keyDown: false)
+                e?.flags = CGEventFlags(rawValue: eventFlags)
+                e?.setIntegerValueField(.eventSourceUserData, value: eventSourceMarker)
+                event = e
+            case .controlUp:
+                let e = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_Control), keyDown: false)
+                e?.type = .flagsChanged
+                e?.flags = []
+                e?.setIntegerValueField(.eventSourceUserData, value: eventSourceMarker)
+                event = e
+            }
+            guard let event else { return false }
+            events.append((step, event))
+        }
+
+        if case .controlDown = events.first?.0, case .controlUp = events.last?.0 {
+            let controlDown = events[0].1
+            let controlUp = events[events.count - 1].1
+            controlDown.post(tap: .cghidEventTap)
+            defer { controlUp.post(tap: .cghidEventTap) }
+            Thread.sleep(forTimeInterval: keyEventInterval)
+            for index in 1..<(events.count - 1) {
+                events[index].1.post(tap: .cghidEventTap)
+                Thread.sleep(forTimeInterval: keyEventInterval)
+            }
+        } else {
+            for (index, item) in events.enumerated() {
+                item.1.post(tap: .cghidEventTap)
+                if index < events.count - 1 {
+                    Thread.sleep(forTimeInterval: keyEventInterval)
+                }
+            }
+        }
+        return true
+    }
 
     private static func ensureSkyLightLoaded() -> String? {
         var error: NSString?

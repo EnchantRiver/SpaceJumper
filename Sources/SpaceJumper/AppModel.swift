@@ -340,7 +340,7 @@ final class AppModel: ObservableObject {
         gestureTap.onSwitch = { [weak self] direction in
             guard let self, let switcher = self.switcher else { return }
             log.info("swipe \(direction.rawValue, privacy: .public)")
-            switcher.move(direction)
+            switcher.move(direction, afterSwipe: self.usesMissionControlFallback)
             self.refresh()
         }
         gestureTap.shouldWrapAtBoundary = { [weak self] direction in

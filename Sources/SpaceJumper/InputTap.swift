@@ -161,11 +161,14 @@ final class InputTap {
             return
         case .leftMouseDown, .rightMouseDown, .otherMouseDown: recorded = .mouseDown(event.location)
         case .leftMouseUp: recorded = .leftMouseUp
-        // The key presses `ShortcutProber` posts are not the user's.
+        // The key presses `ShortcutProber` and `NativeDesktopShortcut` post are not the user's.
         case .keyDown:
-            guard event.getIntegerValueField(.eventSourceUserData) != ShortcutProber.marker else { return }
+            let marker = event.getIntegerValueField(.eventSourceUserData)
+            guard marker != ShortcutProber.marker,
+                  marker != NativeDesktopShortcut.eventSourceMarker else { return }
             recorded = .keyPress
         case .flagsChanged:
+            guard event.getIntegerValueField(.eventSourceUserData) != NativeDesktopShortcut.eventSourceMarker else { return }
             // ⌘Tab shows up as ⌘ going down. Releasing ⌃ after ⌃→ comes after
             // the Space change and is no new input.
             let new = event.flags.intersection(Self.modifierMask)

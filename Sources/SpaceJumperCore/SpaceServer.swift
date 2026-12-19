@@ -15,6 +15,14 @@ public protocol SpaceServer: AnyObject {
     /// Switches synchronously via macOS's native Ctrl+number desktop shortcuts;
     /// nil means WindowServer confirmed the target Space.
     func switchSpaceViaNativeDesktopShortcut(_ space: UInt64, on display: DisplaySpaces) -> String?
+    /// Switches synchronously via macOS's native Ctrl+number desktop shortcuts,
+    /// optionally settling after a swipe and supporting cancellation.
+    func switchSpaceViaNativeDesktopShortcut(
+        _ space: UInt64,
+        on display: DisplaySpaces,
+        afterSwipe: Bool,
+        isCancelled: @escaping @Sendable () -> Bool
+    ) -> String?
     /// The raw result of `SLSCopyManagedDisplaySpaces`.
     func managedDisplaySpaces() -> [[String: Any]]
     /// The identifier of the display with the active menu bar.
@@ -60,6 +68,14 @@ public extension SpaceServer {
     func switchSpaceViaNativeDesktopShortcut(_ space: UInt64, on display: DisplaySpaces) -> String? {
         "Native desktop shortcut switching is unavailable."
     }
+    func switchSpaceViaNativeDesktopShortcut(
+        _ space: UInt64,
+        on display: DisplaySpaces,
+        afterSwipe: Bool,
+        isCancelled: @escaping @Sendable () -> Bool
+    ) -> String? {
+        switchSpaceViaNativeDesktopShortcut(space, on: display)
+    }
 }
 
 /// `SpaceServer` through SkyLight: direct bridged operations where supported,
@@ -91,8 +107,17 @@ public final class SkyLightServer: SpaceServer {
     }
 
     public func switchSpaceViaNativeDesktopShortcut(_ space: UInt64, on display: DisplaySpaces) -> String? {
+        switchSpaceViaNativeDesktopShortcut(space, on: display, afterSwipe: false, isCancelled: { false })
+    }
+
+    public func switchSpaceViaNativeDesktopShortcut(
+        _ space: UInt64,
+        on display: DisplaySpaces,
+        afterSwipe: Bool,
+        isCancelled: @escaping @Sendable () -> Bool
+    ) -> String? {
         guard usesMissionControlFallback else { return "The Mission Control fallback is not active on this macOS build." }
-        return NativeDesktopShortcut.switchTo(space, on: display)
+        return NativeDesktopShortcut.switchTo(space, on: display, afterSwipe: afterSwipe, isCancelled: isCancelled)
     }
 
     public func managedDisplaySpaces() -> [[String: Any]] {

@@ -324,4 +324,378 @@ import Testing
         }
         #expect(available == [1, 3])
     }
+
+    // MARK: - Event Planning
+
+    @Test func planKeyEventsBracketsWithControlWhenNotPhysicallyHeld() {
+        let events = NativeDesktopShortcut.planKeyEvents(
+            keyCode: kVK_ANSI_2,
+            flags: Self.controlFlags,
+            physicalFlags: 0
+        )
+        #expect(events == [
+            .controlDown(flags: Self.controlFlags),
+            .keyDown(keyCode: kVK_ANSI_2, flags: Self.controlFlags),
+            .keyUp(keyCode: kVK_ANSI_2, flags: Self.controlFlags),
+            .controlUp,
+        ])
+        if case .controlDown = events.first, case .controlUp = events.last {
+            // Paired control down/up
+        } else {
+            Issue.record("Expected synthetic controlDown and controlUp pair")
+        }
+    }
+
+    @Test func planKeyEventsOmitsSyntheticControlWhenAlreadyHeld() {
+        let events = NativeDesktopShortcut.planKeyEvents(
+            keyCode: kVK_ANSI_2,
+            flags: Self.controlFlags,
+            physicalFlags: Self.controlFlags
+        )
+        #expect(events == [
+            .keyDown(keyCode: kVK_ANSI_2, flags: Self.controlFlags),
+            .keyUp(keyCode: kVK_ANSI_2, flags: Self.controlFlags),
+        ])
+    }
+
+    // MARK: - Switch Execution (Virtual Clock)
+
+    @Test func executeSwitchWaitsSwipeSettleDelayOnlyWhenAfterSwipe() {
+        let initial = makeDisplay(current: 10, spaces: [(10, 0), (20, 0)])
+        let target = makeDisplay(current: 20, spaces: [(10, 0), (20, 0)])
+        let shortcut = desktopShortcut(2)
+
+        // afterSwipe: true waits swipeSettleDelay before first post.
+        var afterSwipeClock = 0.0
+        var afterSwipePostTimes: [Double] = []
+        let afterSwipeError = NativeDesktopShortcut.executeSwitch(
+            target: 20,
+            on: initial,
+            shortcutNumber: 2,
+            shortcut: shortcut,
+            initialSpace: 10,
+            afterSwipe: true,
+            currentDisplays: { afterSwipePostTimes.isEmpty ? [initial] : [target] },
+            currentFlags: { 0 },
+            postShortcut: { _, _ in
+                afterSwipePostTimes.append(afterSwipeClock)
+                return true
+            },
+            now: { afterSwipeClock },
+            sleep: { afterSwipeClock += $0 }
+        )
+        #expect(afterSwipeError == nil)
+        #expect(afterSwipePostTimes.count == 1)
+        #expect(abs(afterSwipePostTimes[0] - NativeDesktopShortcut.swipeSettleDelay) < 1e-9)
+
+        // afterSwipe: false posts immediately with no settle sleep.
+        var immediateClock = 0.0
+        var immediateSleeps: [Double] = []
+        var immediatePostTimes: [Double] = []
+        let immediateError = NativeDesktopShortcut.executeSwitch(
+            target: 20,
+            on: initial,
+            shortcutNumber: 2,
+            shortcut: shortcut,
+            initialSpace: 10,
+            afterSwipe: false,
+            currentDisplays: { immediatePostTimes.isEmpty ? [initial] : [target] },
+            currentFlags: { 0 },
+            postShortcut: { _, _ in
+                immediatePostTimes.append(immediateClock)
+                return true
+            },
+            now: { immediateClock },
+            sleep: { duration in
+                immediateSleeps.append(duration)
+                immediateClock += duration
+            }
+        )
+        #expect(immediateError == nil)
+        #expect(immediatePostTimes == [0.0])
+        #expect(immediateSleeps.isEmpty)
+    }
+
+    @Test func executeSwitchAbortsDuringSettleDelayWhenCancelled() {
+        let initial = makeDisplay(current: 10, spaces: [(10, 0), (20, 0)])
+        let shortcut = desktopShortcut(2)
+        var clock = 0.0
+        var sleepCount = 0
+        var postCount = 0
+
+        let error = NativeDesktopShortcut.executeSwitch(
+            target: 20,
+            on: initial,
+            shortcutNumber: 2,
+            shortcut: shortcut,
+            initialSpace: 10,
+            afterSwipe: true,
+            isCancelled: { sleepCount >= 2 },
+            currentDisplays: { [initial] },
+            currentFlags: { 0 },
+            postShortcut: { _, _ in
+                postCount += 1
+                return true
+            },
+            now: { clock },
+            sleep: { duration in
+                sleepCount += 1
+                clock += duration
+            }
+        )
+
+        #expect(postCount == 0)
+        #expect(error == "Native desktop shortcut switch to Space 20 was cancelled.")
+    }
+
+    @Test func executeSwitchReturnsSuccessDuringSettleDelayIfTargetAlreadyReached() {
+        let initial = makeDisplay(current: 10, spaces: [(10, 0), (20, 0)])
+        let target = makeDisplay(current: 20, spaces: [(10, 0), (20, 0)])
+        let shortcut = desktopShortcut(2)
+        var clock = 0.0
+        var sleepCount = 0
+        var postCount = 0
+
+        let error = NativeDesktopShortcut.executeSwitch(
+            target: 20,
+            on: initial,
+            shortcutNumber: 2,
+            shortcut: shortcut,
+            initialSpace: 10,
+            afterSwipe: true,
+            currentDisplays: { sleepCount >= 2 ? [target] : [initial] },
+            currentFlags: { 0 },
+            postShortcut: { _, _ in
+                postCount += 1
+                return true
+            },
+            now: { clock },
+            sleep: { duration in
+                sleepCount += 1
+                clock += duration
+            }
+        )
+
+        #expect(postCount == 0)
+        #expect(error == nil)
+    }
+
+    @Test func executeSwitchAbortsDuringSettleDelayOnUnexpectedSpaceOrUnavailableDisplay() {
+        let initial = makeDisplay(current: 10, spaces: [(10, 0), (20, 0), (30, 0)])
+        let otherSpace = makeDisplay(current: 30, spaces: [(10, 0), (20, 0), (30, 0)])
+        let otherDisplay = makeDisplay("DISPLAY-2", current: 10, spaces: [(10, 0), (20, 0)])
+        let shortcut = desktopShortcut(2)
+
+        for (label, changedDisplays) in [
+            ("unexpected space", [otherSpace]),
+            ("empty displays", [DisplaySpaces]()),
+            ("different display", [otherDisplay]),
+        ] {
+            var clock = 0.0
+            var sleepCount = 0
+            var postCount = 0
+
+            let error = NativeDesktopShortcut.executeSwitch(
+                target: 20,
+                on: initial,
+                shortcutNumber: 2,
+                shortcut: shortcut,
+                initialSpace: 10,
+                afterSwipe: true,
+                currentDisplays: { sleepCount >= 2 ? changedDisplays : [initial] },
+                currentFlags: { 0 },
+                postShortcut: { _, _ in
+                    postCount += 1
+                    return true
+                },
+                now: { clock },
+                sleep: { duration in
+                    sleepCount += 1
+                    clock += duration
+                }
+            )
+
+            #expect(postCount == 0, "Expected 0 posts for \(label)")
+            #expect(
+                error == "The active Space changed before ⌃2 was posted; no Space was changed.",
+                "Unexpected error for \(label): \(String(describing: error))"
+            )
+        }
+    }
+
+    @Test func executeSwitchRetriesOnceAfterRetryIntervalAndSucceeds() {
+        let initial = makeDisplay(current: 10, spaces: [(10, 0), (20, 0)])
+        let target = makeDisplay(current: 20, spaces: [(10, 0), (20, 0)])
+        let shortcut = desktopShortcut(2)
+        var clock = 0.0
+        var postTimes: [Double] = []
+
+        let error = NativeDesktopShortcut.executeSwitch(
+            target: 20,
+            on: initial,
+            shortcutNumber: 2,
+            shortcut: shortcut,
+            initialSpace: 10,
+            afterSwipe: false,
+            currentDisplays: { postTimes.count >= 2 ? [target] : [initial] },
+            currentFlags: { 0 },
+            postShortcut: { _, _ in
+                postTimes.append(clock)
+                return true
+            },
+            now: { clock },
+            sleep: { clock += $0 }
+        )
+
+        #expect(error == nil)
+        #expect(postTimes.count == 2)
+        #expect(postTimes[0] == 0.0)
+        #expect(abs(postTimes[1] - NativeDesktopShortcut.retryInterval) < 1e-9)
+    }
+
+    @Test func executeSwitchCapsAtMaxPostAttemptsAndReportsShortcutAndSpace() {
+        let initial = makeDisplay(current: 10, spaces: [(10, 0), (20, 0)])
+        let shortcut = desktopShortcut(2)
+        var clock = 0.0
+        var postCount = 0
+
+        let error = NativeDesktopShortcut.executeSwitch(
+            target: 20,
+            on: initial,
+            shortcutNumber: 2,
+            shortcut: shortcut,
+            initialSpace: 10,
+            afterSwipe: false,
+            currentDisplays: { [initial] },
+            currentFlags: { 0 },
+            postShortcut: { _, _ in
+                postCount += 1
+                return true
+            },
+            now: { clock },
+            sleep: { clock += $0 }
+        )
+
+        #expect(postCount == NativeDesktopShortcut.maxPostAttempts)
+        #expect(postCount == 2)
+        #expect(error == "WindowServer did not confirm Space 20 on display DISPLAY-1 after posting ⌃2 (it reports 10).")
+    }
+
+    @Test func executeSwitchDoesNotRetryWhenSpaceMovesToUnexpectedSpace() {
+        let initial = makeDisplay(current: 10, spaces: [(10, 0), (20, 0), (30, 0)])
+        let unexpected = makeDisplay(current: 30, spaces: [(10, 0), (20, 0), (30, 0)])
+        let shortcut = desktopShortcut(2)
+        var clock = 0.0
+        var postCount = 0
+
+        let error = NativeDesktopShortcut.executeSwitch(
+            target: 20,
+            on: initial,
+            shortcutNumber: 2,
+            shortcut: shortcut,
+            initialSpace: 10,
+            afterSwipe: false,
+            currentDisplays: { postCount >= 1 ? [unexpected] : [initial] },
+            currentFlags: { 0 },
+            postShortcut: { _, _ in
+                postCount += 1
+                return true
+            },
+            now: { clock },
+            sleep: { clock += $0 }
+        )
+
+        #expect(postCount == 1)
+        #expect(error == "WindowServer did not confirm Space 20 on display DISPLAY-1 after posting ⌃2 (it reports 30).")
+    }
+
+    @Test func executeSwitchDoesNotRetryWhenCancelledAfterFirstPost() {
+        let initial = makeDisplay(current: 10, spaces: [(10, 0), (20, 0)])
+        let shortcut = desktopShortcut(2)
+        var clock = 0.0
+        var postCount = 0
+
+        let error = NativeDesktopShortcut.executeSwitch(
+            target: 20,
+            on: initial,
+            shortcutNumber: 2,
+            shortcut: shortcut,
+            initialSpace: 10,
+            afterSwipe: false,
+            isCancelled: { postCount >= 1 },
+            currentDisplays: { [initial] },
+            currentFlags: { 0 },
+            postShortcut: { _, _ in
+                postCount += 1
+                return true
+            },
+            now: { clock },
+            sleep: { clock += $0 }
+        )
+
+        #expect(postCount == 1)
+        #expect(error == "Native desktop shortcut switch to Space 20 was cancelled.")
+    }
+
+    @Test func executeSwitchDoesNotPostOrRetryWhenConflictingModifiersRemainHeld() {
+        let initial = makeDisplay(current: 10, spaces: [(10, 0), (20, 0)])
+        let shortcut = desktopShortcut(2)
+        let heldFlags = Self.controlFlags | CGEventFlags.maskCommand.rawValue
+
+        // Held before first post -> 0 posts.
+        var initialClock = 0.0
+        var initialPostCount = 0
+        var initialWaitCalls = 0
+        let initialError = NativeDesktopShortcut.executeSwitch(
+            target: 20,
+            on: initial,
+            shortcutNumber: 2,
+            shortcut: shortcut,
+            initialSpace: 10,
+            afterSwipe: false,
+            currentDisplays: { [initial] },
+            currentFlags: { heldFlags },
+            waitForModifiersToRelease: {
+                initialWaitCalls += 1
+                return false
+            },
+            postShortcut: { _, _ in
+                initialPostCount += 1
+                return true
+            },
+            now: { initialClock },
+            sleep: { initialClock += $0 }
+        )
+        #expect(initialWaitCalls == 1)
+        #expect(initialPostCount == 0)
+        #expect(initialError == "Conflicting modifier keys are currently pressed; no Space was changed.")
+
+        // Clear before first post, held before retry -> 1 post, no retry.
+        var retryClock = 0.0
+        var retryPostCount = 0
+        var retryWaitCalls = 0
+        let retryError = NativeDesktopShortcut.executeSwitch(
+            target: 20,
+            on: initial,
+            shortcutNumber: 2,
+            shortcut: shortcut,
+            initialSpace: 10,
+            afterSwipe: false,
+            currentDisplays: { [initial] },
+            currentFlags: { retryPostCount >= 1 ? heldFlags : 0 },
+            waitForModifiersToRelease: {
+                retryWaitCalls += 1
+                return retryPostCount == 0
+            },
+            postShortcut: { _, _ in
+                retryPostCount += 1
+                return true
+            },
+            now: { retryClock },
+            sleep: { retryClock += $0 }
+        )
+        #expect(retryWaitCalls == 2)
+        #expect(retryPostCount == 1)
+        #expect(retryError == "Conflicting modifier keys are currently pressed; no Space was changed.")
+    }
 }

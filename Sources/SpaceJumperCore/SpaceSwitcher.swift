@@ -37,6 +37,7 @@ public final class SpaceSwitcher {
     private var pending: (display: String, space: UInt64, time: Date)?
     private var missionControlPending: (display: String, space: UInt64)?
     private var missionControlRequestID: UInt64 = 0
+    private let requestIDLock = OSAllocatedUnfairLock(initialState: UInt64(0))
     private let missionControlQueue = DispatchQueue(label: "io.alberti42.SpaceJumper.mission-control")
     private var history = SpaceHistory()
 
@@ -123,12 +124,12 @@ public final class SpaceSwitcher {
     /// Moves one Space left or right on the active display. Returns the Space
     /// switched to, or nil at either end unless `wrapsAround`.
     @discardableResult
-    public func move(_ direction: Direction) -> UInt64? {
+    public func move(_ direction: Direction, afterSwipe: Bool = false) -> UInt64? {
         guard let display = activeDisplay(),
               let target = SpaceNavigator.neighbour(of: currentSpace(of: display), in: display.spaces,
                                                     direction: direction, wraps: wrapsAround)
         else { return nil }
-        guard switchTo(target, on: display, direction: direction) else { return nil }
+        guard switchTo(target, on: display, direction: direction, afterSwipe: afterSwipe) else { return nil }
         return target
     }
 
@@ -195,7 +196,7 @@ public final class SpaceSwitcher {
     /// the others are hidden when it ends; a switch during a slide first ends
     /// that slide at once.
     @discardableResult
-    public func switchTo(_ space: UInt64, on display: DisplaySpaces, direction: Direction? = nil) -> Bool {
+    public func switchTo(_ space: UInt64, on display: DisplaySpaces, direction: Direction? = nil, afterSwipe: Bool = false) -> Bool {
         animator.finish()
         lastSpaceSwitchingError = nil
         let current = currentSpace(of: display)
@@ -209,28 +210,28 @@ public final class SpaceSwitcher {
             if missionControlSwitchesAsynchronously {
                 missionControlRequestID &+= 1
                 let requestID = missionControlRequestID
+                requestIDLock.withLock { $0 = requestID }
+                let isCancelled: @Sendable () -> Bool = { [requestIDLock] in
+                    requestIDLock.withLock { $0 != requestID }
+                }
                 missionControlPending = (display.identifier, space)
                 missionControlQueue.async { [server, weak self] in
                     let error = useNative
-                        ? server.switchSpaceViaNativeDesktopShortcut(space, on: display)
+                        ? server.switchSpaceViaNativeDesktopShortcut(space, on: display, afterSwipe: afterSwipe, isCancelled: isCancelled)
                         : server.switchSpaceViaMissionControl(space, on: display)
                     DispatchQueue.main.async { [weak self] in
-                        guard let self else { return }
+                        guard let self, self.missionControlRequestID == requestID else { return }
                         if let error {
                             self.lastSpaceSwitchingError = error
                             log.error("\(useNative ? "Native desktop shortcut" : "Mission Control", privacy: .public) switch to Space \(space, privacy: .public) failed: \(error, privacy: .public)")
-                            if self.missionControlRequestID == requestID {
-                                self.missionControlPending = nil
-                                self.pending = nil
-                            }
+                            self.missionControlPending = nil
+                            self.pending = nil
                         } else {
                             self.lastSpaceSwitchingError = nil
                             self.history.note(current, on: display.identifier, input: input)
                             self.history.note(space, on: display.identifier, input: input)
-                            if self.missionControlRequestID == requestID {
-                                self.missionControlPending = nil
-                                self.pending = (display.identifier, space, self.now())
-                            }
+                            self.missionControlPending = nil
+                            self.pending = (display.identifier, space, self.now())
                         }
                         self.onMissionControlSwitchCompleted?(space, error)
                     }
@@ -239,7 +240,7 @@ public final class SpaceSwitcher {
             }
 
             let error = useNative
-                ? server.switchSpaceViaNativeDesktopShortcut(space, on: display)
+                ? server.switchSpaceViaNativeDesktopShortcut(space, on: display, afterSwipe: afterSwipe, isCancelled: { false })
                 : server.switchSpaceViaMissionControl(space, on: display)
             if let error {
                 lastSpaceSwitchingError = error

@@ -117,8 +117,10 @@ final class ForceTap {
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
             return false
         case .keyDown, .keyUp:
-            // The probe's own key presses must reach the hotkeys and its tap.
-            guard event.getIntegerValueField(.eventSourceUserData) != ShortcutProber.marker else { return false }
+            // The probe's and native desktop shortcut's own key presses must pass through.
+            let marker = event.getIntegerValueField(.eventSourceUserData)
+            guard marker != ShortcutProber.marker,
+                  marker != NativeDesktopShortcut.eventSourceMarker else { return false }
             let combination = Combination(keyCode: event.getIntegerValueField(.keyboardEventKeycode),
                                           flags: event.flags.intersection(Self.modifierMask).rawValue)
             lock.lock()

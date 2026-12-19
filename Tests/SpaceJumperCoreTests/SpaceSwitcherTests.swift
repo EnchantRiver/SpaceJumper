@@ -11,7 +11,7 @@ private final class FakeServer: SpaceServer {
         case hide([UInt64])
         case offset(UInt64, x: Double)
         case missionControl(UInt64, display: String)
-        case nativeDesktopShortcut(UInt64, display: String, afterSwipe: Bool)
+        case nativeDesktopShortcut(UInt64, display: String, afterSwipe: Bool, settleDelay: TimeInterval?)
         case freeze
         case dissolve(Int32, duration: Double)
     }
@@ -20,7 +20,7 @@ private final class FakeServer: SpaceServer {
     var activeDisplay: String?
     var usesMissionControlFallback = false
     var missionControlError: String?
-    var nativeDesktopShortcutHandler: ((UInt64, DisplaySpaces, Bool, @escaping @Sendable () -> Bool) -> String?)?
+    var nativeDesktopShortcutHandler: ((UInt64, DisplaySpaces, Bool, TimeInterval?, @escaping @Sendable () -> Bool) -> String?)?
     private let callsLock = OSAllocatedUnfairLock(initialState: [Call]())
     /// The display under the pointer; nil as if it had none.
     var pointer: String?
@@ -51,10 +51,11 @@ private final class FakeServer: SpaceServer {
         _ space: UInt64,
         on display: DisplaySpaces,
         afterSwipe: Bool,
+        settleDelay: TimeInterval?,
         isCancelled: @escaping @Sendable () -> Bool
     ) -> String? {
-        record(.nativeDesktopShortcut(space, display: display.identifier, afterSwipe: afterSwipe))
-        return nativeDesktopShortcutHandler?(space, display, afterSwipe, isCancelled)
+        record(.nativeDesktopShortcut(space, display: display.identifier, afterSwipe: afterSwipe, settleDelay: settleDelay))
+        return nativeDesktopShortcutHandler?(space, display, afterSwipe, settleDelay, isCancelled)
     }
     func pointerDisplay() -> String? { pointer }
     func showSpaces(_ spaces: [UInt64]) { record(.show(spaces)) }
@@ -594,8 +595,22 @@ private func makeAnimatedSwitcher(current: UInt64 = 1) -> (SpaceSwitcher, FakeSe
         #expect(switcher.move(.right, afterSwipe: true) == 475)
         #expect(switcher.move(.right) == 600)
         #expect(server.calls == [
-            .nativeDesktopShortcut(475, display: "A", afterSwipe: true),
-            .nativeDesktopShortcut(600, display: "A", afterSwipe: false),
+            .nativeDesktopShortcut(475, display: "A", afterSwipe: true, settleDelay: NativeDesktopShortcut.swipeSettleDelay),
+            .nativeDesktopShortcut(600, display: "A", afterSwipe: false, settleDelay: NativeDesktopShortcut.swipeSettleDelay),
+        ])
+    }
+
+    @Test func moveForwardsNativeSwipeSettleDelayToNativeDesktopShortcut() {
+        let (switcher, server, _) = makeSwitcher()
+        server.usesMissionControlFallback = true
+        switcher.usesNativeDesktopShortcuts = true
+        switcher.nativeSwipeSettleDelay = 0.72
+
+        #expect(switcher.move(.right, afterSwipe: true) == 475)
+        #expect(switcher.move(.right) == 600)
+        #expect(server.calls == [
+            .nativeDesktopShortcut(475, display: "A", afterSwipe: true, settleDelay: 0.72),
+            .nativeDesktopShortcut(600, display: "A", afterSwipe: false, settleDelay: 0.72),
         ])
     }
 
@@ -611,7 +626,7 @@ private func makeAnimatedSwitcher(current: UInt64 = 1) -> (SpaceSwitcher, FakeSe
         let firstCancelled = OSAllocatedUnfairLock(initialState: false)
         let secondCancelled = OSAllocatedUnfairLock(initialState: true)
 
-        server.nativeDesktopShortcutHandler = { space, _, _, isCancelled in
+        server.nativeDesktopShortcutHandler = { space, _, _, _, isCancelled in
             if space == 475 {
                 firstStarted.signal()
                 allowFirstToFinish.wait()

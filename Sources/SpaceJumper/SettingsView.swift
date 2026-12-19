@@ -59,6 +59,11 @@ private struct SpacesPane: View {
                                 Button("Request Event Posting…") { model.requestNativePostingAccess() }
                             }
                         }
+                        EdgeWrapSettingsControls(
+                            wrapDelayMilliseconds: $model.nativeSwipeWrapDelayMilliseconds,
+                            holdToCancelEnabled: $model.wrapHoldCancelEnabled,
+                            holdDurationMilliseconds: $model.wrapHoldCancelMilliseconds
+                        )
                     }
                 } header: {
                     Text("Desktop shortcuts")

@@ -698,4 +698,145 @@ import Testing
         #expect(retryPostCount == 1)
         #expect(retryError == "Conflicting modifier keys are currently pressed; no Space was changed.")
     }
+
+    // MARK: - Default Timing Constants & Fast Retry
+
+    @Test func defaultTimingConstantsMatchConfiguredValues() {
+        #expect(NativeDesktopShortcut.swipeSettleDelay == 0.50)
+        #expect(NativeDesktopShortcut.swipeRetryInterval == 0.13)
+        #expect(NativeDesktopShortcut.swipeMaxPostAttempts == 3)
+        #expect(NativeDesktopShortcut.pollInterval == 0.01)
+        #expect(NativeDesktopShortcut.keyEventInterval == 0.006)
+    }
+
+    @Test func executeSwitchAfterSwipeFastRetriesUpToThreeAttempts() {
+        let initial = makeDisplay(current: 10, spaces: [(10, 0), (20, 0)])
+        let target = makeDisplay(current: 20, spaces: [(10, 0), (20, 0)])
+        let shortcut = desktopShortcut(2)
+
+        // Confirmed on attempt 2 (~0.63 s).
+        do {
+            var clock = 0.0
+            var postTimes: [Double] = []
+            let error = NativeDesktopShortcut.executeSwitch(
+                target: 20,
+                on: initial,
+                shortcutNumber: 2,
+                shortcut: shortcut,
+                initialSpace: 10,
+                afterSwipe: true,
+                initialDelay: NativeDesktopShortcut.swipeSettleDelay,
+                retryInterval: NativeDesktopShortcut.swipeRetryInterval,
+                maxAttempts: NativeDesktopShortcut.swipeMaxPostAttempts,
+                currentDisplays: { postTimes.count >= 2 ? [target] : [initial] },
+                currentFlags: { 0 },
+                postShortcut: { _, _ in
+                    postTimes.append(clock)
+                    return true
+                },
+                now: { clock },
+                sleep: { clock += $0 }
+            )
+            #expect(error == nil)
+            #expect(postTimes.count == 2)
+            #expect(abs(postTimes[0] - 0.50) < 1e-9)
+            #expect(abs(postTimes[1] - 0.63) < 1e-9)
+        }
+
+        // Confirmed on attempt 3 (~0.76 s).
+        do {
+            var clock = 0.0
+            var postTimes: [Double] = []
+            let error = NativeDesktopShortcut.executeSwitch(
+                target: 20,
+                on: initial,
+                shortcutNumber: 2,
+                shortcut: shortcut,
+                initialSpace: 10,
+                afterSwipe: true,
+                initialDelay: NativeDesktopShortcut.swipeSettleDelay,
+                retryInterval: NativeDesktopShortcut.swipeRetryInterval,
+                maxAttempts: NativeDesktopShortcut.swipeMaxPostAttempts,
+                currentDisplays: { postTimes.count >= 3 ? [target] : [initial] },
+                currentFlags: { 0 },
+                postShortcut: { _, _ in
+                    postTimes.append(clock)
+                    return true
+                },
+                now: { clock },
+                sleep: { clock += $0 }
+            )
+            #expect(error == nil)
+            #expect(postTimes.count == 3)
+            #expect(abs(postTimes[0] - 0.50) < 1e-9)
+            #expect(abs(postTimes[1] - 0.63) < 1e-9)
+            #expect(abs(postTimes[2] - 0.76) < 1e-9)
+        }
+
+        // Caps at 3 attempts on timeout.
+        do {
+            var clock = 0.0
+            var postTimes: [Double] = []
+            let error = NativeDesktopShortcut.executeSwitch(
+                target: 20,
+                on: initial,
+                shortcutNumber: 2,
+                shortcut: shortcut,
+                initialSpace: 10,
+                afterSwipe: true,
+                initialDelay: NativeDesktopShortcut.swipeSettleDelay,
+                retryInterval: NativeDesktopShortcut.swipeRetryInterval,
+                maxAttempts: NativeDesktopShortcut.swipeMaxPostAttempts,
+                currentDisplays: { [initial] },
+                currentFlags: { 0 },
+                postShortcut: { _, _ in
+                    postTimes.append(clock)
+                    return true
+                },
+                now: { clock },
+                sleep: { clock += $0 }
+            )
+            #expect(postTimes.count == 3)
+            #expect(abs(postTimes[0] - 0.50) < 1e-9)
+            #expect(abs(postTimes[1] - 0.63) < 1e-9)
+            #expect(abs(postTimes[2] - 0.76) < 1e-9)
+            #expect(error == "WindowServer did not confirm Space 20 on display DISPLAY-1 after posting ⌃2 (it reports 10).")
+        }
+    }
+
+    @Test func waitForConflictingModifiersExitsImmediatelyWhenCancelled() {
+        let heldFlags = Self.controlFlags | CGEventFlags.maskCommand.rawValue
+
+        // Already cancelled before entering wait loop.
+        var preCancelSleeps = 0
+        let preCancelResult = NativeDesktopShortcut.waitForConflictingModifiersToRelease(
+            timeout: 0.5,
+            pollInterval: 0.01,
+            isCancelled: { true },
+            isMainThread: { false },
+            currentFlags: { heldFlags },
+            now: { 10.0 },
+            sleep: { _ in preCancelSleeps += 1 }
+        )
+        #expect(!preCancelResult)
+        #expect(preCancelSleeps == 0)
+
+        // Cancelled during the first poll sleep.
+        var clock = 10.0
+        var sleepCount = 0
+        let midWaitResult = NativeDesktopShortcut.waitForConflictingModifiersToRelease(
+            timeout: 0.5,
+            pollInterval: 0.01,
+            isCancelled: { sleepCount >= 1 },
+            isMainThread: { false },
+            currentFlags: { heldFlags },
+            now: { clock },
+            sleep: { duration in
+                sleepCount += 1
+                clock += duration
+            }
+        )
+        #expect(!midWaitResult)
+        #expect(sleepCount == 1)
+    }
 }

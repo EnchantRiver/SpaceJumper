@@ -18,11 +18,14 @@ public struct DockSwipeEvent: Equatable, Sendable {
     public let progress: Double
     /// Horizontal velocity (field 129), set on the Ended event.
     public let velocity: Double
+    /// Event timestamp in seconds (0 when unspecified).
+    public let timestamp: TimeInterval
 
-    public init(phase: Phase?, progress: Double = 0, velocity: Double = 0) {
+    public init(phase: Phase?, progress: Double = 0, velocity: Double = 0, timestamp: TimeInterval = 0) {
         self.phase = phase
         self.progress = progress
         self.velocity = velocity
+        self.timestamp = timestamp
     }
 }
 
@@ -79,10 +82,22 @@ public struct SwipeInterceptor: Sendable {
         case listenOnlyWrapAround
     }
 
+    public static let defaultHoldCancelDuration: TimeInterval = 0.35
+    public static let defaultPullBackRatio: Double = 0.75
+    public static let outwardAdvanceEpsilon: Double = 0.005
+
     /// Whether Ended events are passed on without motion (macOS 27 and later)
     /// instead of dropped.
     public let passesEndedWithoutMotion: Bool
     public let mode: Mode
+    /// How long an outward edge swipe may be held before wrap-around is cancelled.
+    /// `nil` or `<= 0` disables duration/dwell hold cancel.
+    public var holdCancelDuration: TimeInterval?
+    /// Minimum fraction of peak outward progress that must remain at `.ended`
+    /// to avoid treating the swipe as pulled back.
+    public var pullBackRatio: Double
+    /// Reason the most recent boundary swipe was cancelled, if any.
+    public private(set) var lastCancelReason: String?
     public private(set) var isTracking = false
     private enum Decision: Equatable, Sendable { case undecided, native, intercepted }
     private var decision: Decision = .undecided
@@ -90,10 +105,22 @@ public struct SwipeInterceptor: Sendable {
     private var eligibleLeftAtStart = false
     private var eligibleRightAtStart = false
     private var lastChangedDirection: Direction?
+    private var outwardDirection: Direction?
+    private var beganTime: TimeInterval?
+    private var outwardBeganTime: TimeInterval?
+    private var lastOutwardAdvanceTime: TimeInterval?
+    private var peakOutwardProgress: Double = 0
+    private var lastOutwardProgress: Double = 0
+    private var hasReversedDirection = false
 
-    public init(passesEndedWithoutMotion: Bool, mode: Mode = .interceptAll) {
+    public init(passesEndedWithoutMotion: Bool,
+                mode: Mode = .interceptAll,
+                holdCancelDuration: TimeInterval? = defaultHoldCancelDuration,
+                pullBackRatio: Double = defaultPullBackRatio) {
         self.passesEndedWithoutMotion = passesEndedWithoutMotion
         self.mode = mode
+        self.holdCancelDuration = holdCancelDuration
+        self.pullBackRatio = pullBackRatio
     }
 
     /// Progress or velocity greater than zero means right.
@@ -195,14 +222,15 @@ public struct SwipeInterceptor: Sendable {
                                                    shouldWrap: (Direction) -> Bool) -> SwipeVerdict {
         switch event.phase {
         case .began:
+            lastCancelReason = nil
+            finishTracking()
             if leftToDock {
-                finishTracking()
                 decision = .native
                 return .pass
             }
             eligibleLeftAtStart = shouldWrap(.left)
             eligibleRightAtStart = shouldWrap(.right)
-            lastChangedDirection = nil
+            beganTime = event.timestamp > 0 ? event.timestamp : nil
             isTracking = true
             hasSwitched = false
             decision = (eligibleLeftAtStart || eligibleRightAtStart) ? .undecided : .native
@@ -212,6 +240,29 @@ public struct SwipeInterceptor: Sendable {
             guard isTracking, decision != .native else { return .pass }
             if let direction = Self.direction(for: event.progress) {
                 lastChangedDirection = direction
+                let isEligibleOutward = direction == .left ? eligibleLeftAtStart : eligibleRightAtStart
+                if let tracked = outwardDirection {
+                    if direction != tracked {
+                        hasReversedDirection = true
+                    } else if !hasReversedDirection {
+                        let magnitude = abs(event.progress)
+                        lastOutwardProgress = magnitude
+                        if magnitude > peakOutwardProgress + Self.outwardAdvanceEpsilon {
+                            peakOutwardProgress = magnitude
+                            if event.timestamp > 0 {
+                                lastOutwardAdvanceTime = event.timestamp
+                            }
+                        }
+                    }
+                } else if isEligibleOutward {
+                    outwardDirection = direction
+                    let magnitude = abs(event.progress)
+                    peakOutwardProgress = magnitude
+                    lastOutwardProgress = magnitude
+                    let start = event.timestamp > 0 ? event.timestamp : beganTime
+                    outwardBeganTime = start
+                    lastOutwardAdvanceTime = start
+                }
             }
             return .pass
 
@@ -227,9 +278,36 @@ public struct SwipeInterceptor: Sendable {
             guard let direction = velocityDirection ?? progressDirection else { return .pass }
             let eligibleAtStart = direction == .left ? eligibleLeftAtStart : eligibleRightAtStart
             guard eligibleAtStart, shouldWrap(direction) else { return .pass }
+
+            if hasReversedDirection {
+                lastCancelReason = "reversed"
+                return .pass
+            }
+            if peakOutwardProgress > 0 {
+                let finalOutward = (Self.direction(for: event.progress) == direction ? abs(event.progress) : lastOutwardProgress)
+                if finalOutward < peakOutwardProgress * pullBackRatio {
+                    lastCancelReason = "pulledBack"
+                    return .pass
+                }
+            }
+
+            if let holdLimit = holdCancelDuration, holdLimit > 0, event.timestamp > 0 {
+                let startTime = outwardBeganTime ?? beganTime
+                if let startTime, (event.timestamp - startTime) >= holdLimit {
+                    lastCancelReason = "holdDuration"
+                    return .pass
+                }
+                let dwellLimit = holdLimit * 0.6
+                if let lastAdvance = lastOutwardAdvanceTime, (event.timestamp - lastAdvance) >= dwellLimit {
+                    lastCancelReason = "holdDwell"
+                    return .pass
+                }
+            }
+
             return SwipeVerdict(.pass, switchDirection: direction)
 
         case .cancelled:
+            lastCancelReason = nil
             guard isTracking else { return .pass }
             finishTracking()
             return .pass
@@ -246,6 +324,13 @@ public struct SwipeInterceptor: Sendable {
         eligibleLeftAtStart = false
         eligibleRightAtStart = false
         lastChangedDirection = nil
+        outwardDirection = nil
+        beganTime = nil
+        outwardBeganTime = nil
+        lastOutwardAdvanceTime = nil
+        peakOutwardProgress = 0
+        lastOutwardProgress = 0
+        hasReversedDirection = false
     }
 }
 

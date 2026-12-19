@@ -48,6 +48,8 @@ public final class SpaceSwitcher {
     /// using macOS's native Ctrl+number desktop shortcuts instead of Mission
     /// Control's AX tree.
     public var usesNativeDesktopShortcuts = false
+    /// Settle delay applied before posting a native desktop shortcut after a swipe.
+    public var nativeSwipeSettleDelay: TimeInterval = NativeDesktopShortcut.swipeSettleDelay
     /// Called on the main queue after an asynchronous Mission Control switch.
     public var onMissionControlSwitchCompleted: ((UInt64, String?) -> Void)?
     /// The most recent synchronous or asynchronous switch failure, if any.
@@ -65,6 +67,10 @@ public final class SpaceSwitcher {
     /// A switcher that talks to WindowServer through SkyLight.
     public convenience init() throws {
         try self.init(server: SkyLightServer())
+    }
+
+    deinit {
+        requestIDLock.withLock { $0 &+= 1 }
     }
 
     public var spaceSwitchingUnavailableReason: String? {
@@ -207,6 +213,7 @@ public final class SpaceSwitcher {
 
         if server.usesMissionControlFallback {
             let useNative = usesNativeDesktopShortcuts
+            let settleDelay = nativeSwipeSettleDelay
             if missionControlSwitchesAsynchronously {
                 missionControlRequestID &+= 1
                 let requestID = missionControlRequestID
@@ -217,7 +224,7 @@ public final class SpaceSwitcher {
                 missionControlPending = (display.identifier, space)
                 missionControlQueue.async { [server, weak self] in
                     let error = useNative
-                        ? server.switchSpaceViaNativeDesktopShortcut(space, on: display, afterSwipe: afterSwipe, isCancelled: isCancelled)
+                        ? server.switchSpaceViaNativeDesktopShortcut(space, on: display, afterSwipe: afterSwipe, settleDelay: settleDelay, isCancelled: isCancelled)
                         : server.switchSpaceViaMissionControl(space, on: display)
                     DispatchQueue.main.async { [weak self] in
                         guard let self, self.missionControlRequestID == requestID else { return }
@@ -240,7 +247,7 @@ public final class SpaceSwitcher {
             }
 
             let error = useNative
-                ? server.switchSpaceViaNativeDesktopShortcut(space, on: display, afterSwipe: afterSwipe, isCancelled: { false })
+                ? server.switchSpaceViaNativeDesktopShortcut(space, on: display, afterSwipe: afterSwipe, settleDelay: settleDelay, isCancelled: { false })
                 : server.switchSpaceViaMissionControl(space, on: display)
             if let error {
                 lastSpaceSwitchingError = error

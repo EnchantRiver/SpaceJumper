@@ -32,6 +32,9 @@ final class GestureTap {
     var onSwitch: (Direction) -> Void = { _ in }
     /// In wrap-only mode, says whether a swipe would cross an end Space.
     var shouldWrapAtBoundary: (Direction) -> Bool = { _ in false }
+    var holdCancelDuration: TimeInterval? = SwipeInterceptor.defaultHoldCancelDuration {
+        didSet { interceptor.holdCancelDuration = holdCancelDuration }
+    }
 
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
@@ -87,7 +90,9 @@ final class GestureTap {
             stop()
         }
         if interceptor.mode != mode {
-            interceptor = SwipeInterceptor(passesEndedWithoutMotion: interceptor.passesEndedWithoutMotion, mode: mode)
+            interceptor = SwipeInterceptor(passesEndedWithoutMotion: interceptor.passesEndedWithoutMotion,
+                                           mode: mode,
+                                           holdCancelDuration: holdCancelDuration)
         }
         guard tap == nil else { return true }
         if preservingNativeSwipes, !Self.hasListenPermission {
@@ -132,7 +137,8 @@ final class GestureTap {
         self.source = nil
         self.isListenOnly = false
         interceptor = SwipeInterceptor(passesEndedWithoutMotion: interceptor.passesEndedWithoutMotion,
-                                       mode: interceptor.mode)
+                                       mode: interceptor.mode,
+                                       holdCancelDuration: holdCancelDuration)
         log.info("gesture tap stopped")
     }
 
@@ -157,9 +163,14 @@ final class GestureTap {
             let swipe = DockSwipeEvent(
                 phase: DockSwipeEvent.Phase(rawValue: Int(event.getIntegerValueField(Field.phase))),
                 progress: event.getDoubleValueField(Field.progress),
-                velocity: event.getDoubleValueField(Field.velocityX))
+                velocity: event.getDoubleValueField(Field.velocityX),
+                timestamp: ProcessInfo.processInfo.systemUptime)
             let leftToDock = swipe.phase == .began && Self.asksDock && Self.dockExposeView().leavesSwipesToDock
             verdict = interceptor.handle(swipe, leftToDock: leftToDock, shouldWrap: shouldWrapAtBoundary)
+            if isListenOnly, swipe.phase == .ended, verdict.switchDirection == nil,
+               let reason = interceptor.lastCancelReason {
+                log.info("swipe wrap cancelled (\(reason, privacy: .public))")
+            }
             log.debug("swipe phase \(event.getIntegerValueField(Field.phase), privacy: .public) progress \(swipe.progress, privacy: .public) velocity \(swipe.velocity, privacy: .public) leftToDock \(leftToDock, privacy: .public) -> \(String(describing: verdict.action), privacy: .public) \(verdict.switchDirection?.rawValue ?? "", privacy: .public)")
         default:
             return Unmanaged.passUnretained(event)

@@ -44,6 +44,9 @@ final class AppModel: ObservableObject {
         /// menuBarHideDelayMilliseconds -int N`. Read every 5 s.
         static let menuBarHideDelay = "menuBarHideDelayMilliseconds"
         static let useNativeDesktopShortcuts = "useNativeDesktopShortcuts"
+        static let nativeSwipeWrapDelay = "nativeSwipeWrapDelayMilliseconds"
+        static let wrapHoldCancelEnabled = "wrapHoldCancelEnabled"
+        static let wrapHoldCancelMilliseconds = "wrapHoldCancelMilliseconds"
     }
 
     /// Menu-bar text: the Space's number, or "F" on a full-screen Space when
@@ -76,6 +79,39 @@ final class AppModel: ObservableObject {
             refreshMissionControlAccess()
             registerHotKeys()
             updateGestureTap()
+        }
+    }
+    /// Delay before posting the native desktop shortcut after an edge swipe,
+    /// in milliseconds (0 ... 700).
+    @Published var nativeSwipeWrapDelayMilliseconds: Int {
+        didSet {
+            let clamped = min(max(nativeSwipeWrapDelayMilliseconds, 0), 700)
+            if nativeSwipeWrapDelayMilliseconds != clamped {
+                nativeSwipeWrapDelayMilliseconds = clamped
+                return
+            }
+            UserDefaults.standard.set(clamped, forKey: Key.nativeSwipeWrapDelay)
+            switcher?.nativeSwipeSettleDelay = Double(clamped) / 1000
+        }
+    }
+    /// Whether holding at the black edge cancels wrap-around.
+    @Published var wrapHoldCancelEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(wrapHoldCancelEnabled, forKey: Key.wrapHoldCancelEnabled)
+            gestureTap.holdCancelDuration = effectiveHoldCancelDuration()
+        }
+    }
+    /// Duration an outward edge swipe may be held before cancelling wrap-around,
+    /// in milliseconds (200 ... 800).
+    @Published var wrapHoldCancelMilliseconds: Int {
+        didSet {
+            let clamped = min(max(wrapHoldCancelMilliseconds, 200), 800)
+            if wrapHoldCancelMilliseconds != clamped {
+                wrapHoldCancelMilliseconds = clamped
+                return
+            }
+            UserDefaults.standard.set(clamped, forKey: Key.wrapHoldCancelMilliseconds)
+            gestureTap.holdCancelDuration = effectiveHoldCancelDuration()
         }
     }
     /// The macOS settings the Settings window reports.
@@ -280,8 +316,14 @@ final class AppModel: ObservableObject {
                                      Key.menuBarShowsSpaceName: false, Key.menuBarUnderlinesActiveDisplay: true,
                                      Key.menuBarRevealsSooner: false,
                                      Key.menuBarRevealWait: 0,
-                                     Key.useNativeDesktopShortcuts: false])
+                                     Key.useNativeDesktopShortcuts: false,
+                                     Key.nativeSwipeWrapDelay: 500,
+                                     Key.wrapHoldCancelEnabled: true,
+                                     Key.wrapHoldCancelMilliseconds: 350])
         useNativeDesktopShortcuts = defaults.bool(forKey: Key.useNativeDesktopShortcuts)
+        nativeSwipeWrapDelayMilliseconds = min(max(defaults.integer(forKey: Key.nativeSwipeWrapDelay), 0), 700)
+        wrapHoldCancelEnabled = defaults.bool(forKey: Key.wrapHoldCancelEnabled)
+        wrapHoldCancelMilliseconds = min(max(defaults.integer(forKey: Key.wrapHoldCancelMilliseconds), 200), 800)
         spaceModifiers = SpaceModifiers.stored(modifiers: defaults.object(forKey: Key.spaceModifiers) as? Int,
                                                legacyPrefix: defaults.string(forKey: Key.modifierPrefix))
         arrowKeysEnabled = defaults.bool(forKey: Key.arrowKeys)
@@ -322,6 +364,7 @@ final class AppModel: ObservableObject {
             switcher?.userInput = { [inputTap] in inputTap.isRunning ? inputTap.clicksAndKeys : nil }
             switcher?.missionControlSwitchesAsynchronously = true
             switcher?.usesNativeDesktopShortcuts = useNativeDesktopShortcuts
+            switcher?.nativeSwipeSettleDelay = Double(nativeSwipeWrapDelayMilliseconds) / 1000
             switcher?.onMissionControlSwitchCompleted = { [weak self] _, _ in
                 MainActor.assumeIsolated { self?.refresh() }
             }
@@ -346,6 +389,7 @@ final class AppModel: ObservableObject {
         gestureTap.shouldWrapAtBoundary = { [weak self] direction in
             self?.switcher?.isAtWrapBoundary(direction) ?? false
         }
+        gestureTap.holdCancelDuration = effectiveHoldCancelDuration()
         updateGestureTap()
         updateInputTap()
         updateClickMonitor()
@@ -1096,6 +1140,8 @@ final class AppModel: ObservableObject {
                     : "native macOS; no wrap tap"
                   : swipesEnabled ? "on" : "off"),
             .init("Wrap around", wrapsAround ? "on" : "off"),
+            .init("Edge-wrap delay", "\(nativeSwipeWrapDelayMilliseconds) ms"),
+            .init("Edge hold-to-cancel", wrapHoldCancelEnabled ? "on, \(wrapHoldCancelMilliseconds) ms" : "off"),
             .init("Go to the previous Space", previousSpaceShortcut.map { shortcut in
                 "\(shortcut.keys.name) (\(shortcut.registration == .tap ? "taken, forced to take priority" : shortcut.registration == .none ? "taken, not registered" : shortcut.probe.rawValue))"
             } ?? "none"),
@@ -1149,6 +1195,10 @@ final class AppModel: ObservableObject {
     /// edge-wrap swipes; ordinary swipes pass through to the Dock unchanged.
     /// Missing access is reported in Settings and retried in the background,
     /// without prompting.
+    private func effectiveHoldCancelDuration() -> TimeInterval? {
+        wrapHoldCancelEnabled ? Double(wrapHoldCancelMilliseconds) / 1000 : nil
+    }
+
     private func updateGestureTap() {
         let wrapOnlySwipes = usesMissionControlFallback && wrapsAround
         let shouldIntercept = usesMissionControlFallback

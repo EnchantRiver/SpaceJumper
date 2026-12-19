@@ -382,4 +382,210 @@ private func ended(velocity: Double = 0) -> DockSwipeEvent { DockSwipeEvent(phas
         #expect(interceptor.handle(ended(velocity: -2), shouldWrap: shouldWrap) == .pass)
         #expect(!interceptor.isTracking)
     }
+
+    @Test func listenOnlyWrapAroundQuickFlickWrapsCleanly() {
+        var interceptor = SwipeInterceptor(passesEndedWithoutMotion: true, mode: .listenOnlyWrapAround)
+        let atLeftBoundary: (Direction) -> Bool = { $0 == .left }
+
+        #expect(interceptor.handle(DockSwipeEvent(phase: .began, timestamp: 1.000), shouldWrap: atLeftBoundary) == .pass)
+        #expect(interceptor.handle(DockSwipeEvent(phase: .changed, progress: -0.08, timestamp: 1.010), shouldWrap: atLeftBoundary) == .pass)
+        #expect(interceptor.handle(DockSwipeEvent(phase: .changed, progress: -0.18, timestamp: 1.040), shouldWrap: atLeftBoundary) == .pass)
+        let verdict = interceptor.handle(
+            DockSwipeEvent(phase: .ended, progress: -0.20, velocity: -2.0, timestamp: 1.070),
+            shouldWrap: atLeftBoundary
+        )
+        #expect(verdict == SwipeVerdict(.pass, switchDirection: .left))
+        #expect(interceptor.lastCancelReason == nil)
+    }
+
+    @Test func listenOnlyWrapAroundHoldDurationCancelsWrap() {
+        let atLeftBoundary: (Direction) -> Bool = { $0 == .left }
+
+        // 400 ms continuously advancing outward swipe (>= 350 ms default).
+        do {
+            var interceptor = SwipeInterceptor(passesEndedWithoutMotion: true, mode: .listenOnlyWrapAround)
+            #expect(interceptor.handle(DockSwipeEvent(phase: .began, timestamp: 1.000), shouldWrap: atLeftBoundary) == .pass)
+            #expect(interceptor.handle(DockSwipeEvent(phase: .changed, progress: -0.05, timestamp: 1.010), shouldWrap: atLeftBoundary) == .pass)
+            #expect(interceptor.handle(DockSwipeEvent(phase: .changed, progress: -0.12, timestamp: 1.150), shouldWrap: atLeftBoundary) == .pass)
+            #expect(interceptor.handle(DockSwipeEvent(phase: .changed, progress: -0.20, timestamp: 1.290), shouldWrap: atLeftBoundary) == .pass)
+            let verdict = interceptor.handle(
+                DockSwipeEvent(phase: .ended, progress: -0.25, velocity: -1.0, timestamp: 1.410),
+                shouldWrap: atLeftBoundary
+            )
+            #expect(verdict.switchDirection == nil)
+            #expect(interceptor.lastCancelReason == "holdDuration")
+        }
+
+        // 1300 ms continuously advancing outward swipe.
+        do {
+            var interceptor = SwipeInterceptor(passesEndedWithoutMotion: true, mode: .listenOnlyWrapAround)
+            #expect(interceptor.handle(DockSwipeEvent(phase: .began, timestamp: 10.000), shouldWrap: atLeftBoundary) == .pass)
+            #expect(interceptor.handle(DockSwipeEvent(phase: .changed, progress: -0.05, timestamp: 10.010), shouldWrap: atLeftBoundary) == .pass)
+            var t = 10.210
+            var p = -0.10
+            while t < 11.300 {
+                #expect(interceptor.handle(DockSwipeEvent(phase: .changed, progress: p, timestamp: t), shouldWrap: atLeftBoundary) == .pass)
+                t += 0.200
+                p -= 0.05
+            }
+            let verdict = interceptor.handle(
+                DockSwipeEvent(phase: .ended, progress: p, velocity: -0.5, timestamp: 11.310),
+                shouldWrap: atLeftBoundary
+            )
+            #expect(verdict.switchDirection == nil)
+            #expect(interceptor.lastCancelReason == "holdDuration")
+        }
+    }
+
+    @Test func listenOnlyWrapAroundHoldDwellCancelsWrap() {
+        var interceptor = SwipeInterceptor(passesEndedWithoutMotion: true, mode: .listenOnlyWrapAround)
+        let atLeftBoundary: (Direction) -> Bool = { $0 == .left }
+
+        #expect(interceptor.handle(DockSwipeEvent(phase: .began, timestamp: 1.000), shouldWrap: atLeftBoundary) == .pass)
+        #expect(interceptor.handle(DockSwipeEvent(phase: .changed, progress: -0.200, timestamp: 1.010), shouldWrap: atLeftBoundary) == .pass)
+        // Micro-jitter <= 0.005 does not reset the dwell timer.
+        #expect(interceptor.handle(DockSwipeEvent(phase: .changed, progress: -0.204, timestamp: 1.100), shouldWrap: atLeftBoundary) == .pass)
+        #expect(interceptor.handle(DockSwipeEvent(phase: .changed, progress: -0.198, timestamp: 1.180), shouldWrap: atLeftBoundary) == .pass)
+        let verdict = interceptor.handle(
+            DockSwipeEvent(phase: .ended, progress: -0.202, velocity: -0.5, timestamp: 1.230),
+            shouldWrap: atLeftBoundary
+        )
+        #expect(verdict.switchDirection == nil)
+        #expect(interceptor.lastCancelReason == "holdDwell")
+    }
+
+    @Test func listenOnlyWrapAroundPullBackAndReversalSetCancelReason() {
+        let atLeftBoundary: (Direction) -> Bool = { $0 == .left }
+
+        // Pulling back below 75% of peak outward progress.
+        do {
+            var interceptor = SwipeInterceptor(passesEndedWithoutMotion: true, mode: .listenOnlyWrapAround)
+            #expect(interceptor.handle(DockSwipeEvent(phase: .began, timestamp: 1.000), shouldWrap: atLeftBoundary) == .pass)
+            #expect(interceptor.handle(DockSwipeEvent(phase: .changed, progress: -0.40, timestamp: 1.010), shouldWrap: atLeftBoundary) == .pass)
+            let verdict = interceptor.handle(
+                DockSwipeEvent(phase: .ended, progress: -0.25, velocity: -0.5, timestamp: 1.050),
+                shouldWrap: atLeftBoundary
+            )
+            #expect(verdict.switchDirection == nil)
+            #expect(interceptor.lastCancelReason == "pulledBack")
+        }
+
+        // Reversing outward direction mid-swipe cancels even if ending outward again.
+        do {
+            var interceptor = SwipeInterceptor(passesEndedWithoutMotion: true, mode: .listenOnlyWrapAround)
+            #expect(interceptor.handle(DockSwipeEvent(phase: .began, timestamp: 1.000), shouldWrap: atLeftBoundary) == .pass)
+            #expect(interceptor.handle(DockSwipeEvent(phase: .changed, progress: -0.20, timestamp: 1.010), shouldWrap: atLeftBoundary) == .pass)
+            #expect(interceptor.handle(DockSwipeEvent(phase: .changed, progress: 0.10, timestamp: 1.030), shouldWrap: atLeftBoundary) == .pass)
+            #expect(interceptor.handle(DockSwipeEvent(phase: .changed, progress: -0.15, timestamp: 1.050), shouldWrap: atLeftBoundary) == .pass)
+            let verdict = interceptor.handle(
+                DockSwipeEvent(phase: .ended, progress: -0.15, velocity: -1.0, timestamp: 1.070),
+                shouldWrap: atLeftBoundary
+            )
+            #expect(verdict.switchDirection == nil)
+            #expect(interceptor.lastCancelReason == "reversed")
+        }
+    }
+
+    @Test func listenOnlyWrapAroundEndedWithZeroProgressDoesNotTriggerPullBack() {
+        var interceptor = SwipeInterceptor(passesEndedWithoutMotion: true, mode: .listenOnlyWrapAround)
+        let atLeftBoundary: (Direction) -> Bool = { $0 == .left }
+
+        #expect(interceptor.handle(DockSwipeEvent(phase: .began, timestamp: 1.000), shouldWrap: atLeftBoundary) == .pass)
+        #expect(interceptor.handle(DockSwipeEvent(phase: .changed, progress: -0.20, timestamp: 1.010), shouldWrap: atLeftBoundary) == .pass)
+        let verdict = interceptor.handle(
+            DockSwipeEvent(phase: .ended, progress: 0, velocity: -1.0, timestamp: 1.050),
+            shouldWrap: atLeftBoundary
+        )
+        #expect(verdict == SwipeVerdict(.pass, switchDirection: .left))
+        #expect(interceptor.lastCancelReason == nil)
+    }
+
+    @Test func listenOnlyWrapAroundDisabledHoldCancelAllowsLongSwipeButStillCancelsPullBack() {
+        var interceptor = SwipeInterceptor(
+            passesEndedWithoutMotion: true,
+            mode: .listenOnlyWrapAround,
+            holdCancelDuration: nil
+        )
+        let atLeftBoundary: (Direction) -> Bool = { $0 == .left }
+
+        // 1300 ms outward swipe wraps when hold cancel is disabled.
+        #expect(interceptor.handle(DockSwipeEvent(phase: .began, timestamp: 2.000), shouldWrap: atLeftBoundary) == .pass)
+        #expect(interceptor.handle(DockSwipeEvent(phase: .changed, progress: -0.20, timestamp: 2.010), shouldWrap: atLeftBoundary) == .pass)
+        let longVerdict = interceptor.handle(
+            DockSwipeEvent(phase: .ended, progress: -0.20, velocity: -1.0, timestamp: 3.310),
+            shouldWrap: atLeftBoundary
+        )
+        #expect(longVerdict == SwipeVerdict(.pass, switchDirection: .left))
+        #expect(interceptor.lastCancelReason == nil)
+
+        // Pull-back still cancels even with hold cancel disabled.
+        #expect(interceptor.handle(DockSwipeEvent(phase: .began, timestamp: 4.000), shouldWrap: atLeftBoundary) == .pass)
+        #expect(interceptor.handle(DockSwipeEvent(phase: .changed, progress: -0.40, timestamp: 4.010), shouldWrap: atLeftBoundary) == .pass)
+        let pullBackVerdict = interceptor.handle(
+            DockSwipeEvent(phase: .ended, progress: -0.20, velocity: -0.5, timestamp: 4.060),
+            shouldWrap: atLeftBoundary
+        )
+        #expect(pullBackVerdict.switchDirection == nil)
+        #expect(interceptor.lastCancelReason == "pulledBack")
+    }
+
+    @Test func listenOnlyWrapAroundCustomHoldCancelDurationScalesBothThresholds() {
+        let atLeftBoundary: (Direction) -> Bool = { $0 == .left }
+
+        // Custom 0.60 s limit: 450 ms continuously advancing wraps cleanly (dwell 150 ms < 360 ms).
+        do {
+            var interceptor = SwipeInterceptor(
+                passesEndedWithoutMotion: true,
+                mode: .listenOnlyWrapAround,
+                holdCancelDuration: 0.60
+            )
+            #expect(interceptor.handle(DockSwipeEvent(phase: .began, timestamp: 1.000), shouldWrap: atLeftBoundary) == .pass)
+            #expect(interceptor.handle(DockSwipeEvent(phase: .changed, progress: -0.05, timestamp: 1.010), shouldWrap: atLeftBoundary) == .pass)
+            #expect(interceptor.handle(DockSwipeEvent(phase: .changed, progress: -0.12, timestamp: 1.160), shouldWrap: atLeftBoundary) == .pass)
+            #expect(interceptor.handle(DockSwipeEvent(phase: .changed, progress: -0.20, timestamp: 1.310), shouldWrap: atLeftBoundary) == .pass)
+            let verdict = interceptor.handle(
+                DockSwipeEvent(phase: .ended, progress: -0.25, velocity: -1.0, timestamp: 1.460),
+                shouldWrap: atLeftBoundary
+            )
+            #expect(verdict == SwipeVerdict(.pass, switchDirection: .left))
+            #expect(interceptor.lastCancelReason == nil)
+        }
+
+        // Custom 0.60 s limit: 370 ms dwell cancels with "holdDwell" (>= 0.60 * 0.6 = 0.36 s).
+        do {
+            var interceptor = SwipeInterceptor(
+                passesEndedWithoutMotion: true,
+                mode: .listenOnlyWrapAround,
+                holdCancelDuration: 0.60
+            )
+            #expect(interceptor.handle(DockSwipeEvent(phase: .began, timestamp: 1.000), shouldWrap: atLeftBoundary) == .pass)
+            #expect(interceptor.handle(DockSwipeEvent(phase: .changed, progress: -0.200, timestamp: 1.010), shouldWrap: atLeftBoundary) == .pass)
+            #expect(interceptor.handle(DockSwipeEvent(phase: .changed, progress: -0.204, timestamp: 1.200), shouldWrap: atLeftBoundary) == .pass)
+            let verdict = interceptor.handle(
+                DockSwipeEvent(phase: .ended, progress: -0.203, velocity: -0.5, timestamp: 1.380),
+                shouldWrap: atLeftBoundary
+            )
+            #expect(verdict.switchDirection == nil)
+            #expect(interceptor.lastCancelReason == "holdDwell")
+        }
+
+        // Custom 0.60 s limit: 610 ms continuously advancing cancels with "holdDuration".
+        do {
+            var interceptor = SwipeInterceptor(
+                passesEndedWithoutMotion: true,
+                mode: .listenOnlyWrapAround,
+                holdCancelDuration: 0.60
+            )
+            #expect(interceptor.handle(DockSwipeEvent(phase: .began, timestamp: 1.000), shouldWrap: atLeftBoundary) == .pass)
+            #expect(interceptor.handle(DockSwipeEvent(phase: .changed, progress: -0.05, timestamp: 1.010), shouldWrap: atLeftBoundary) == .pass)
+            #expect(interceptor.handle(DockSwipeEvent(phase: .changed, progress: -0.12, timestamp: 1.210), shouldWrap: atLeftBoundary) == .pass)
+            #expect(interceptor.handle(DockSwipeEvent(phase: .changed, progress: -0.20, timestamp: 1.410), shouldWrap: atLeftBoundary) == .pass)
+            let verdict = interceptor.handle(
+                DockSwipeEvent(phase: .ended, progress: -0.26, velocity: -1.0, timestamp: 1.620),
+                shouldWrap: atLeftBoundary
+            )
+            #expect(verdict.switchDirection == nil)
+            #expect(interceptor.lastCancelReason == "holdDuration")
+        }
+    }
 }

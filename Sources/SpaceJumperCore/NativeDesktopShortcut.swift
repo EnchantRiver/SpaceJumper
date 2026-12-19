@@ -29,12 +29,14 @@ public enum NativeDesktopShortcut {
 
     /// Marker stored in `CGEventSource.userData` and `.eventSourceUserData` (`"SPJN"`).
     public static let eventSourceMarker: Int64 = 0x5350_4A4E
-    public static let swipeSettleDelay: TimeInterval = 0.65
+    public static let swipeSettleDelay: TimeInterval = 0.50
+    public static let swipeRetryInterval: TimeInterval = 0.13
+    public static let swipeMaxPostAttempts: Int = 3
     public static let retryInterval: TimeInterval = 0.45
     public static let maxPostAttempts: Int = 2
-    public static let keyEventInterval: TimeInterval = 0.015
+    public static let keyEventInterval: TimeInterval = 0.006
     public static let switchTimeout: TimeInterval = 2.0
-    public static let pollInterval: TimeInterval = 0.05
+    public static let pollInterval: TimeInterval = 0.01
     public static let modifierReleaseTimeout: TimeInterval = 0.5
     public static let modifierReleasePollInterval: TimeInterval = 0.01
 
@@ -63,6 +65,7 @@ public enum NativeDesktopShortcut {
         _ target: UInt64,
         on display: DisplaySpaces,
         afterSwipe: Bool = false,
+        settleDelay: TimeInterval? = nil,
         isCancelled: @escaping @Sendable () -> Bool = { false }
     ) -> String? {
         if let loadError = ensureSkyLightLoaded() {
@@ -104,10 +107,13 @@ public enum NativeDesktopShortcut {
             shortcut: shortcut,
             initialSpace: initialSpace,
             afterSwipe: afterSwipe,
+            initialDelay: afterSwipe ? max(0, settleDelay ?? Self.swipeSettleDelay) : 0,
+            retryInterval: afterSwipe ? Self.swipeRetryInterval : Self.retryInterval,
+            maxAttempts: afterSwipe ? Self.swipeMaxPostAttempts : Self.maxPostAttempts,
             isCancelled: isCancelled,
             currentDisplays: queryManagedDisplays,
             currentFlags: { CGEventSource.flagsState(.hidSystemState).rawValue },
-            waitForModifiersToRelease: { waitForConflictingModifiersToRelease() },
+            waitForModifiersToRelease: { waitForConflictingModifiersToRelease(isCancelled: isCancelled) },
             postShortcut: { postedShortcut, physicalFlags in
                 postControlDigitShortcut(
                     keyCode: postedShortcut.keyCode,
@@ -394,11 +400,15 @@ public enum NativeDesktopShortcut {
     public static func waitForConflictingModifiersToRelease(
         timeout: TimeInterval = modifierReleaseTimeout,
         pollInterval: TimeInterval = modifierReleasePollInterval,
+        isCancelled: () -> Bool = { false },
         isMainThread: () -> Bool = { Thread.isMainThread },
         currentFlags: () -> UInt64 = { CGEventSource.flagsState(.hidSystemState).rawValue },
         now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         sleep: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }
     ) -> Bool {
+        if isCancelled() {
+            return false
+        }
         if !hasConflictingModifiers(currentFlags()) {
             return true
         }
@@ -408,11 +418,17 @@ public enum NativeDesktopShortcut {
         let deadline = now() + timeout
         let interval = max(pollInterval, 0.001)
         while true {
+            if isCancelled() {
+                return false
+            }
             let remaining = deadline - now()
             guard remaining > 0 else {
                 return !hasConflictingModifiers(currentFlags())
             }
             sleep(min(interval, remaining))
+            if isCancelled() {
+                return false
+            }
             if !hasConflictingModifiers(currentFlags()) {
                 return true
             }

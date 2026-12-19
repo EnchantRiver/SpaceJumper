@@ -99,6 +99,8 @@ private struct SpacesPane: View {
                 }
                 if model.usesMissionControlFallback && model.wrapsAround {
                     EdgeWrapSettingsControls(
+                        showsSkipEdgeBounceOption: model.useNativeDesktopShortcuts && model.canSuppressEdgeBounce,
+                        skipEdgeBounce: $model.skipEdgeBounce,
                         showsWrapDelay: model.useNativeDesktopShortcuts,
                         wrapDelayMilliseconds: $model.nativeSwipeWrapDelayMilliseconds,
                         holdToCancelEnabled: $model.wrapHoldCancelEnabled,

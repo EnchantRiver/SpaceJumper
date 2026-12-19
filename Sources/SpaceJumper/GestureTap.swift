@@ -36,9 +36,18 @@ final class GestureTap {
         didSet { interceptor.holdCancelDuration = holdCancelDuration }
     }
 
+    enum TapMode: Equatable {
+        case interceptAll
+        case listenOnlyWrapAround
+        case suppressEdgeBounceWrapAround
+    }
+
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
-    private var isListenOnly = false
+    private var activeMode: TapMode = .interceptAll
+    private var isListenOnly: Bool { activeMode == .listenOnlyWrapAround }
+    var isSuppressingEdgeBounce: Bool { tap != nil && activeMode == .suppressEdgeBounceWrapAround }
+    var currentMode: TapMode? { tap != nil ? activeMode : nil }
     private var interceptor = SwipeInterceptor(
         passesEndedWithoutMotion: ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27)
 
@@ -85,18 +94,34 @@ final class GestureTap {
     /// so ordinary trackpad swipes pass to macOS untouched.
     @discardableResult
     func start(preservingNativeSwipes: Bool = false) -> Bool {
-        let mode: SwipeInterceptor.Mode = preservingNativeSwipes ? .listenOnlyWrapAround : .interceptAll
-        if tap != nil && isListenOnly != preservingNativeSwipes {
+        start(mode: preservingNativeSwipes ? .listenOnlyWrapAround : .interceptAll)
+    }
+
+    /// Creates the tap on the main run loop for the requested `TapMode`.
+    /// Returns false without the required permission or if tap creation fails.
+    @discardableResult
+    func start(mode: TapMode) -> Bool {
+        let interceptorMode: SwipeInterceptor.Mode = switch mode {
+        case .interceptAll: .interceptAll
+        case .listenOnlyWrapAround: .listenOnlyWrapAround
+        case .suppressEdgeBounceWrapAround: .suppressEdgeBounceWrapAround
+        }
+        if tap != nil && activeMode != mode {
             stop()
         }
-        if interceptor.mode != mode {
+        if interceptor.mode != interceptorMode {
             interceptor = SwipeInterceptor(passesEndedWithoutMotion: interceptor.passesEndedWithoutMotion,
-                                           mode: mode,
+                                           mode: interceptorMode,
                                            holdCancelDuration: holdCancelDuration)
         }
         guard tap == nil else { return true }
-        if preservingNativeSwipes, !Self.hasListenPermission {
+        if mode == .listenOnlyWrapAround, !Self.hasListenPermission {
             log.info("gesture tap: listen-only tap skipped without Input Monitoring permission")
+            return false
+        }
+        if mode == .suppressEdgeBounceWrapAround,
+           !(Self.hasAccessibilityPermission || CGPreflightPostEventAccess()) {
+            log.info("gesture tap: suppress-edge-bounce tap skipped without Accessibility or Post Event permission")
             return false
         }
         let mask: CGEventMask = (1 << Value.gestureEvent) | (1 << Value.dockControlEvent)
@@ -105,16 +130,12 @@ final class GestureTap {
             let tap = Unmanaged<GestureTap>.fromOpaque(refcon).takeUnretainedValue()
             return MainActor.assumeIsolated { tap.handle(type: type, event: event) }
         }
-        let options: CGEventTapOptions = preservingNativeSwipes ? .listenOnly : .defaultTap
+        let options: CGEventTapOptions = (mode == .listenOnlyWrapAround) ? .listenOnly : .defaultTap
         guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: options,
                                           eventsOfInterest: mask, callback: callback,
                                           userInfo: Unmanaged.passUnretained(self).toOpaque())
         else {
-            if preservingNativeSwipes {
-                log.error("gesture tap: listen-only CGEvent.tapCreate failed (Input Monitoring permission: \(Self.hasListenPermission, privacy: .public))")
-            } else {
-                log.error("gesture tap: CGEvent.tapCreate failed (Accessibility permission: \(Self.hasAccessibilityPermission, privacy: .public))")
-            }
+            log.error("gesture tap: CGEvent.tapCreate failed (mode: \(String(describing: mode), privacy: .public), listenPermission: \(Self.hasListenPermission, privacy: .public), accessibilityPermission: \(Self.hasAccessibilityPermission, privacy: .public))")
             return false
         }
         let source = CFMachPortCreateRunLoopSource(nil, tap, 0)
@@ -122,9 +143,9 @@ final class GestureTap {
         CGEvent.tapEnable(tap: tap, enable: true)
         self.tap = tap
         self.source = source
-        self.isListenOnly = preservingNativeSwipes
+        self.activeMode = mode
         let natural = UserDefaults.standard.object(forKey: "com.apple.swipescrolldirection") as? Bool
-        log.info("gesture tap started (listenOnly: \(preservingNativeSwipes, privacy: .public), natural scrolling: \(natural.map(String.init) ?? "unset", privacy: .public))")
+        log.info("gesture tap started (mode: \(String(describing: mode), privacy: .public), natural scrolling: \(natural.map(String.init) ?? "unset", privacy: .public))")
         return true
     }
 
@@ -135,7 +156,7 @@ final class GestureTap {
         CFMachPortInvalidate(tap)
         self.tap = nil
         self.source = nil
-        self.isListenOnly = false
+        self.activeMode = .interceptAll
         interceptor = SwipeInterceptor(passesEndedWithoutMotion: interceptor.passesEndedWithoutMotion,
                                        mode: interceptor.mode,
                                        holdCancelDuration: holdCancelDuration)
@@ -167,7 +188,7 @@ final class GestureTap {
                 timestamp: ProcessInfo.processInfo.systemUptime)
             let leftToDock = swipe.phase == .began && Self.asksDock && Self.dockExposeView().leavesSwipesToDock
             verdict = interceptor.handle(swipe, leftToDock: leftToDock, shouldWrap: shouldWrapAtBoundary)
-            if isListenOnly, swipe.phase == .ended, verdict.switchDirection == nil,
+            if activeMode != .interceptAll, swipe.phase == .ended, verdict.switchDirection == nil,
                let reason = interceptor.lastCancelReason {
                 log.info("swipe wrap cancelled (\(reason, privacy: .public))")
             }
@@ -177,11 +198,11 @@ final class GestureTap {
         }
 
         if let direction = verdict.switchDirection {
-            let listenOnly = isListenOnly
+            let verifyBoundary = (activeMode != .interceptAll)
             // Return from the callback first; the tap must stay fast.
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                if listenOnly, !self.shouldWrapAtBoundary(direction) { return }
+                if verifyBoundary, !self.shouldWrapAtBoundary(direction) { return }
                 self.onSwitch(direction)
             }
         }

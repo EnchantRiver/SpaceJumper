@@ -80,6 +80,9 @@ public struct SwipeInterceptor: Sendable {
         /// Passive wrap-around detection for listen-only taps: never drops or
         /// modifies events, and triggers once on `.ended` for outward edge swipes.
         case listenOnlyWrapAround
+        /// Drops outward edge swipe motion to suppress native edge bounce, and
+        /// triggers wrap-around once on `.ended` unless reversed.
+        case suppressEdgeBounceWrapAround
     }
 
     public static let defaultHoldCancelDuration: TimeInterval = 0.35
@@ -138,6 +141,9 @@ public struct SwipeInterceptor: Sendable {
                                 shouldWrap: (Direction) -> Bool = { _ in false }) -> SwipeVerdict {
         if mode == .listenOnlyWrapAround {
             return handleListenOnlyWrapAround(event, leftToDock: leftToDock, shouldWrap: shouldWrap)
+        }
+        if mode == .suppressEdgeBounceWrapAround {
+            return handleSuppressEdgeBounceWrapAround(event, leftToDock: leftToDock, shouldWrap: shouldWrap)
         }
         switch event.phase {
         case .began:
@@ -314,6 +320,78 @@ public struct SwipeInterceptor: Sendable {
 
         case .mayBegin, nil:
             return .pass
+        }
+    }
+
+    private mutating func handleSuppressEdgeBounceWrapAround(_ event: DockSwipeEvent, leftToDock: Bool,
+                                                             shouldWrap: (Direction) -> Bool) -> SwipeVerdict {
+        switch event.phase {
+        case .began:
+            lastCancelReason = nil
+            finishTracking()
+            if leftToDock {
+                decision = .native
+                return .pass
+            }
+            eligibleLeftAtStart = shouldWrap(.left)
+            eligibleRightAtStart = shouldWrap(.right)
+            isTracking = true
+            hasSwitched = false
+            decision = (eligibleLeftAtStart || eligibleRightAtStart) ? .undecided : .native
+            return .pass
+
+        case .changed:
+            guard isTracking else { return .pass }
+            switch decision {
+            case .native:
+                return .pass
+            case .undecided:
+                guard let direction = Self.direction(for: event.progress) else { return .pass }
+                let eligible = direction == .left ? eligibleLeftAtStart : eligibleRightAtStart
+                guard eligible, shouldWrap(direction) else {
+                    decision = .native
+                    return .pass
+                }
+                decision = .intercepted
+                outwardDirection = direction
+                return .drop
+            case .intercepted:
+                return .drop
+            }
+
+        case .ended:
+            guard isTracking else { return .pass }
+            defer { finishTracking() }
+            switch decision {
+            case .native:
+                return .pass
+            case .undecided:
+                guard let velocityDirection = Self.direction(for: event.velocity) else { return .pass }
+                let eligible = velocityDirection == .left ? eligibleLeftAtStart : eligibleRightAtStart
+                guard eligible, shouldWrap(velocityDirection) else { return .pass }
+                return SwipeVerdict(passesEndedWithoutMotion ? .passWithoutMotion : .drop,
+                                    switchDirection: velocityDirection)
+            case .intercepted:
+                let action: SwipeVerdict.Action = passesEndedWithoutMotion ? .passWithoutMotion : .drop
+                guard let direction = outwardDirection, shouldWrap(direction) else {
+                    return SwipeVerdict(action)
+                }
+                if let velocityDirection = Self.direction(for: event.velocity), velocityDirection != direction {
+                    lastCancelReason = "reversed"
+                    return SwipeVerdict(action)
+                }
+                return SwipeVerdict(action, switchDirection: direction)
+            }
+
+        case .cancelled:
+            lastCancelReason = nil
+            guard isTracking else { return .pass }
+            finishTracking()
+            return .pass
+
+        case .mayBegin, nil:
+            guard isTracking else { return .pass }
+            return decision == .intercepted ? .drop : .pass
         }
     }
 

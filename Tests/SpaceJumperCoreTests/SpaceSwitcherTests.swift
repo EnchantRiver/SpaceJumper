@@ -11,7 +11,7 @@ private final class FakeServer: SpaceServer {
         case hide([UInt64])
         case offset(UInt64, x: Double)
         case missionControl(UInt64, display: String)
-        case nativeDesktopShortcut(UInt64, display: String, afterSwipe: Bool, settleDelay: TimeInterval?)
+        case nativeDesktopShortcut(UInt64, display: String, afterSwipe: Bool, settleDelay: TimeInterval?, suppressedEdgeBounce: Bool)
         case freeze
         case dissolve(Int32, duration: Double)
     }
@@ -52,9 +52,16 @@ private final class FakeServer: SpaceServer {
         on display: DisplaySpaces,
         afterSwipe: Bool,
         settleDelay: TimeInterval?,
+        suppressedEdgeBounce: Bool,
         isCancelled: @escaping @Sendable () -> Bool
     ) -> String? {
-        record(.nativeDesktopShortcut(space, display: display.identifier, afterSwipe: afterSwipe, settleDelay: settleDelay))
+        record(.nativeDesktopShortcut(
+            space,
+            display: display.identifier,
+            afterSwipe: afterSwipe,
+            settleDelay: settleDelay,
+            suppressedEdgeBounce: suppressedEdgeBounce
+        ))
         return nativeDesktopShortcutHandler?(space, display, afterSwipe, settleDelay, isCancelled)
     }
     func pointerDisplay() -> String? { pointer }
@@ -595,8 +602,8 @@ private func makeAnimatedSwitcher(current: UInt64 = 1) -> (SpaceSwitcher, FakeSe
         #expect(switcher.move(.right, afterSwipe: true) == 475)
         #expect(switcher.move(.right) == 600)
         #expect(server.calls == [
-            .nativeDesktopShortcut(475, display: "A", afterSwipe: true, settleDelay: NativeDesktopShortcut.swipeSettleDelay),
-            .nativeDesktopShortcut(600, display: "A", afterSwipe: false, settleDelay: NativeDesktopShortcut.swipeSettleDelay),
+            .nativeDesktopShortcut(475, display: "A", afterSwipe: true, settleDelay: NativeDesktopShortcut.swipeSettleDelay, suppressedEdgeBounce: false),
+            .nativeDesktopShortcut(600, display: "A", afterSwipe: false, settleDelay: NativeDesktopShortcut.swipeSettleDelay, suppressedEdgeBounce: false),
         ])
     }
 
@@ -609,8 +616,21 @@ private func makeAnimatedSwitcher(current: UInt64 = 1) -> (SpaceSwitcher, FakeSe
         #expect(switcher.move(.right, afterSwipe: true) == 475)
         #expect(switcher.move(.right) == 600)
         #expect(server.calls == [
-            .nativeDesktopShortcut(475, display: "A", afterSwipe: true, settleDelay: 0.72),
-            .nativeDesktopShortcut(600, display: "A", afterSwipe: false, settleDelay: 0.72),
+            .nativeDesktopShortcut(475, display: "A", afterSwipe: true, settleDelay: 0.72, suppressedEdgeBounce: false),
+            .nativeDesktopShortcut(600, display: "A", afterSwipe: false, settleDelay: 0.72, suppressedEdgeBounce: false),
+        ])
+    }
+
+    @Test func moveForwardsSuppressedEdgeBounceToNativeDesktopShortcut() {
+        let (switcher, server, _) = makeSwitcher()
+        server.usesMissionControlFallback = true
+        switcher.usesNativeDesktopShortcuts = true
+
+        #expect(switcher.move(.right, afterSwipe: true, suppressedEdgeBounce: true) == 475)
+        #expect(switcher.move(.right, afterSwipe: true) == 600)
+        #expect(server.calls == [
+            .nativeDesktopShortcut(475, display: "A", afterSwipe: true, settleDelay: NativeDesktopShortcut.swipeSettleDelay, suppressedEdgeBounce: true),
+            .nativeDesktopShortcut(600, display: "A", afterSwipe: true, settleDelay: NativeDesktopShortcut.swipeSettleDelay, suppressedEdgeBounce: false),
         ])
     }
 

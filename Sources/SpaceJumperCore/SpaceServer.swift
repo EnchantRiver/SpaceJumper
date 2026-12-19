@@ -32,6 +32,17 @@ public protocol SpaceServer: AnyObject {
         settleDelay: TimeInterval?,
         isCancelled: @escaping @Sendable () -> Bool
     ) -> String?
+    /// Switches synchronously via macOS's native Ctrl+number desktop shortcuts,
+    /// optionally overriding the post-swipe settle delay, fast retry mode when
+    /// edge bounce was suppressed, and cancellation.
+    func switchSpaceViaNativeDesktopShortcut(
+        _ space: UInt64,
+        on display: DisplaySpaces,
+        afterSwipe: Bool,
+        settleDelay: TimeInterval?,
+        suppressedEdgeBounce: Bool,
+        isCancelled: @escaping @Sendable () -> Bool
+    ) -> String?
     /// The raw result of `SLSCopyManagedDisplaySpaces`.
     func managedDisplaySpaces() -> [[String: Any]]
     /// The identifier of the display with the active menu bar.
@@ -94,6 +105,22 @@ public extension SpaceServer {
     ) -> String? {
         switchSpaceViaNativeDesktopShortcut(space, on: display, afterSwipe: afterSwipe, isCancelled: isCancelled)
     }
+    func switchSpaceViaNativeDesktopShortcut(
+        _ space: UInt64,
+        on display: DisplaySpaces,
+        afterSwipe: Bool,
+        settleDelay: TimeInterval?,
+        suppressedEdgeBounce: Bool,
+        isCancelled: @escaping @Sendable () -> Bool
+    ) -> String? {
+        switchSpaceViaNativeDesktopShortcut(
+            space,
+            on: display,
+            afterSwipe: afterSwipe,
+            settleDelay: settleDelay,
+            isCancelled: isCancelled
+        )
+    }
 }
 
 /// `SpaceServer` through SkyLight: direct bridged operations where supported,
@@ -125,7 +152,14 @@ public final class SkyLightServer: SpaceServer {
     }
 
     public func switchSpaceViaNativeDesktopShortcut(_ space: UInt64, on display: DisplaySpaces) -> String? {
-        switchSpaceViaNativeDesktopShortcut(space, on: display, afterSwipe: false, settleDelay: nil, isCancelled: { false })
+        switchSpaceViaNativeDesktopShortcut(
+            space,
+            on: display,
+            afterSwipe: false,
+            settleDelay: nil,
+            suppressedEdgeBounce: false,
+            isCancelled: { false }
+        )
     }
 
     public func switchSpaceViaNativeDesktopShortcut(
@@ -134,7 +168,14 @@ public final class SkyLightServer: SpaceServer {
         afterSwipe: Bool,
         isCancelled: @escaping @Sendable () -> Bool
     ) -> String? {
-        switchSpaceViaNativeDesktopShortcut(space, on: display, afterSwipe: afterSwipe, settleDelay: nil, isCancelled: isCancelled)
+        switchSpaceViaNativeDesktopShortcut(
+            space,
+            on: display,
+            afterSwipe: afterSwipe,
+            settleDelay: nil,
+            suppressedEdgeBounce: false,
+            isCancelled: isCancelled
+        )
     }
 
     public func switchSpaceViaNativeDesktopShortcut(
@@ -144,12 +185,31 @@ public final class SkyLightServer: SpaceServer {
         settleDelay: TimeInterval?,
         isCancelled: @escaping @Sendable () -> Bool
     ) -> String? {
+        switchSpaceViaNativeDesktopShortcut(
+            space,
+            on: display,
+            afterSwipe: afterSwipe,
+            settleDelay: settleDelay,
+            suppressedEdgeBounce: false,
+            isCancelled: isCancelled
+        )
+    }
+
+    public func switchSpaceViaNativeDesktopShortcut(
+        _ space: UInt64,
+        on display: DisplaySpaces,
+        afterSwipe: Bool,
+        settleDelay: TimeInterval?,
+        suppressedEdgeBounce: Bool,
+        isCancelled: @escaping @Sendable () -> Bool
+    ) -> String? {
         guard usesMissionControlFallback else { return "The Mission Control fallback is not active on this macOS build." }
         return NativeDesktopShortcut.switchTo(
             space,
             on: display,
             afterSwipe: afterSwipe,
             settleDelay: settleDelay,
+            suppressedEdgeBounce: suppressedEdgeBounce,
             isCancelled: isCancelled
         )
     }

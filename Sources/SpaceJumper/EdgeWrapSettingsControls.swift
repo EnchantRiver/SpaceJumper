@@ -1,7 +1,9 @@
 import SwiftUI
 
-/// Presentation controls for configuring edge-wrap delay and hold-to-cancel behavior.
+/// Presentation controls for configuring edge-wrap mode, delay, and hold-to-cancel behavior.
 struct EdgeWrapSettingsControls: View {
+    var showsSkipEdgeBounceOption: Bool = true
+    @Binding var skipEdgeBounce: Bool
     var showsWrapDelay: Bool = true
     @Binding var wrapDelayMilliseconds: Int
     @Binding var holdToCancelEnabled: Bool
@@ -9,36 +11,45 @@ struct EdgeWrapSettingsControls: View {
     var onRestoreDefaults: () -> Void = {}
 
     var body: some View {
-        if showsWrapDelay {
-            roundedMillisecondsRow(
-                "Edge-wrap delay",
-                subtitle: "Wait time after an edge swipe before switching (default: 500 ms). Lower is faster.",
-                value: $wrapDelayMilliseconds,
-                in: 0...700,
-                step: 10
-            )
+        if showsSkipEdgeBounceOption {
+            Toggle(isOn: $skipEdgeBounce) {
+                Text("Skip edge bounce (faster)")
+                Text("Stops the black edge bounce for faster switching. Disables holding the black edge to cancel.")
+            }
         }
 
-        Toggle(isOn: $holdToCancelEnabled) {
-            Text("Hold at edge to cancel")
-            Text("Holding the black edge cancels wrap-around.")
-        }
+        if !(showsSkipEdgeBounceOption && skipEdgeBounce) {
+            if showsWrapDelay {
+                roundedMillisecondsRow(
+                    "Edge-wrap delay",
+                    subtitle: "Wait time after an edge swipe before switching (400–700 ms, default: 500 ms). Lower is faster.",
+                    value: $wrapDelayMilliseconds,
+                    in: 400...700,
+                    step: 10
+                )
+            }
 
-        if holdToCancelEnabled {
-            roundedMillisecondsRow(
-                "Hold duration",
-                subtitle: "How long to hold the black edge before cancelling (default: 350 ms).",
-                value: $holdDurationMilliseconds,
-                in: 200...800,
-                step: 50
-            )
+            Toggle(isOn: $holdToCancelEnabled) {
+                Text("Hold at edge to cancel")
+                Text("Holding the black edge cancels wrap-around.")
+            }
+
+            if holdToCancelEnabled {
+                roundedMillisecondsRow(
+                    "Hold duration",
+                    subtitle: "How long to hold the black edge before cancelling (default: 350 ms).",
+                    value: $holdDurationMilliseconds,
+                    in: 200...800,
+                    step: 50
+                )
+            }
         }
 
         LabeledContent {
             Button("Restore Defaults") { onRestoreDefaults() }
         } label: {
             Text("Edge-wrap defaults")
-            Text("Reset delay (500 ms) and hold-to-cancel (On, 350 ms) to defaults.")
+            Text("Reset edge-wrap mode, delay (500 ms), and hold-to-cancel (On, 350 ms) to defaults.")
         }
     }
 
@@ -72,12 +83,14 @@ struct EdgeWrapSettingsControls: View {
 }
 
 #Preview {
+    @Previewable @State var skipEdgeBounce = false
     @Previewable @State var wrapDelayMilliseconds = 500
     @Previewable @State var holdToCancelEnabled = true
     @Previewable @State var holdDurationMilliseconds = 350
 
     Form {
         EdgeWrapSettingsControls(
+            skipEdgeBounce: $skipEdgeBounce,
             wrapDelayMilliseconds: $wrapDelayMilliseconds,
             holdToCancelEnabled: $holdToCancelEnabled,
             holdDurationMilliseconds: $holdDurationMilliseconds,

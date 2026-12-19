@@ -30,6 +30,8 @@ public enum NativeDesktopShortcut {
     /// Marker stored in `CGEventSource.userData` and `.eventSourceUserData` (`"SPJN"`).
     public static let eventSourceMarker: Int64 = 0x5350_4A4E
     public static let swipeSettleDelay: TimeInterval = 0.50
+    public static let fastSwipeSettleDelay: TimeInterval = 0.04
+    public static let fastSwipeRetryIntervals: [TimeInterval] = [0.12, 0.22, 0.30]
     public static let swipeRetryInterval: TimeInterval = 0.13
     public static let swipeMaxPostAttempts: Int = 3
     public static let retryInterval: TimeInterval = 0.45
@@ -66,6 +68,7 @@ public enum NativeDesktopShortcut {
         on display: DisplaySpaces,
         afterSwipe: Bool = false,
         settleDelay: TimeInterval? = nil,
+        suppressedEdgeBounce: Bool = false,
         isCancelled: @escaping @Sendable () -> Bool = { false }
     ) -> String? {
         if let loadError = ensureSkyLightLoaded() {
@@ -100,6 +103,19 @@ public enum NativeDesktopShortcut {
             return nil
         }
 
+        let initialDelay: TimeInterval
+        let retryIntervals: [TimeInterval]?
+        if afterSwipe && suppressedEdgeBounce {
+            initialDelay = Self.fastSwipeSettleDelay
+            retryIntervals = Self.fastSwipeRetryIntervals
+        } else if afterSwipe {
+            initialDelay = max(0, settleDelay ?? Self.swipeSettleDelay)
+            retryIntervals = nil
+        } else {
+            initialDelay = 0
+            retryIntervals = nil
+        }
+
         return executeSwitch(
             target: target,
             on: display,
@@ -107,8 +123,9 @@ public enum NativeDesktopShortcut {
             shortcut: shortcut,
             initialSpace: initialSpace,
             afterSwipe: afterSwipe,
-            initialDelay: afterSwipe ? max(0, settleDelay ?? Self.swipeSettleDelay) : 0,
+            initialDelay: initialDelay,
             retryInterval: afterSwipe ? Self.swipeRetryInterval : Self.retryInterval,
+            retryIntervals: retryIntervals,
             maxAttempts: afterSwipe ? Self.swipeMaxPostAttempts : Self.maxPostAttempts,
             isCancelled: isCancelled,
             currentDisplays: queryManagedDisplays,
@@ -156,6 +173,7 @@ public enum NativeDesktopShortcut {
         afterSwipe: Bool,
         initialDelay: TimeInterval = swipeSettleDelay,
         retryInterval: TimeInterval = retryInterval,
+        retryIntervals: [TimeInterval]? = nil,
         timeout: TimeInterval = switchTimeout,
         pollInterval: TimeInterval = pollInterval,
         maxAttempts: Int = maxPostAttempts,
@@ -168,7 +186,7 @@ public enum NativeDesktopShortcut {
         sleep: (TimeInterval) -> Void
     ) -> String? {
         let stepInterval = max(pollInterval, 0.001)
-        let attempts = max(1, maxAttempts)
+        let attempts = retryIntervals.map { $0.count + 1 } ?? max(1, maxAttempts)
 
         enum DisplayState {
             case targetReached
@@ -210,6 +228,7 @@ public enum NativeDesktopShortcut {
             }
         }
 
+        let startTime = now()
         for attempt in 1...attempts {
             if isCancelled() {
                 return "Native desktop shortcut switch to Space \(target) was cancelled."
@@ -226,6 +245,10 @@ public enum NativeDesktopShortcut {
 
             switch inspect(currentDisplays()) {
             case .targetReached:
+                if attempt > 1 {
+                    let elapsedMs = Int(((now() - startTime) * 1000).rounded())
+                    log.info("native desktop shortcut ⌃\(shortcutNumber, privacy: .public) confirmed on attempt \(attempt, privacy: .public) (\(elapsedMs, privacy: .public) ms)")
+                }
                 return nil
             case .changed:
                 return "The active Space changed before ⌃\(shortcutNumber) was posted; no Space was changed."
@@ -237,11 +260,18 @@ public enum NativeDesktopShortcut {
                 return "Could not create keyboard events for ⌃\(shortcutNumber); no Space was changed."
             }
 
-            let waitDuration = attempt < attempts ? max(retryInterval, 0) : max(timeout, 0)
+            let waitDuration: TimeInterval
+            if let customIntervals = retryIntervals {
+                waitDuration = attempt <= customIntervals.count ? max(0, customIntervals[attempt - 1]) : max(timeout, 0)
+            } else {
+                waitDuration = attempt < attempts ? max(retryInterval, 0) : max(timeout, 0)
+            }
             let deadline = now() + waitDuration
             while true {
                 switch inspect(currentDisplays()) {
                 case .targetReached:
+                    let elapsedMs = Int(((now() - startTime) * 1000).rounded())
+                    log.info("native desktop shortcut ⌃\(shortcutNumber, privacy: .public) confirmed on attempt \(attempt, privacy: .public) (\(elapsedMs, privacy: .public) ms)")
                     return nil
                 case .changed(let reported):
                     return "WindowServer did not confirm Space \(target) on display \(display.identifier) after posting ⌃\(shortcutNumber) (it reports \(reported))."
@@ -261,6 +291,8 @@ public enum NativeDesktopShortcut {
 
         switch inspect(currentDisplays()) {
         case .targetReached:
+            let elapsedMs = Int(((now() - startTime) * 1000).rounded())
+            log.info("native desktop shortcut ⌃\(shortcutNumber, privacy: .public) confirmed on attempt \(attempts, privacy: .public) (\(elapsedMs, privacy: .public) ms)")
             return nil
         case .unchanged:
             return "WindowServer did not confirm Space \(target) on display \(display.identifier) after posting ⌃\(shortcutNumber) (it reports \(initialSpace))."

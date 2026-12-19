@@ -3,7 +3,8 @@ import Foundation
 /// Configurable edge-swipe wrap timing and hold-to-cancel settings.
 public struct EdgeWrapSettings: Equatable, Sendable {
     public static let defaultWrapDelayMilliseconds = 500
-    public static let wrapDelayRange = 0...700
+    public static let wrapDelayRange = 400...700
+    public static let defaultSkipEdgeBounce = false
     public static let defaultHoldCancelEnabled = true
     public static let defaultHoldCancelMilliseconds = 350
     public static let holdCancelRange = 200...800
@@ -13,6 +14,7 @@ public struct EdgeWrapSettings: Equatable, Sendable {
     public var wrapDelayMilliseconds: Int {
         didSet { wrapDelayMilliseconds = Self.clampWrapDelay(wrapDelayMilliseconds) }
     }
+    public var skipEdgeBounce: Bool
     public var holdCancelEnabled: Bool
     public var holdCancelMilliseconds: Int {
         didSet { holdCancelMilliseconds = Self.clampHoldCancel(holdCancelMilliseconds) }
@@ -20,10 +22,12 @@ public struct EdgeWrapSettings: Equatable, Sendable {
 
     public init(
         wrapDelayMilliseconds: Int = defaultWrapDelayMilliseconds,
+        skipEdgeBounce: Bool = defaultSkipEdgeBounce,
         holdCancelEnabled: Bool = defaultHoldCancelEnabled,
         holdCancelMilliseconds: Int = defaultHoldCancelMilliseconds
     ) {
         self.wrapDelayMilliseconds = Self.clampWrapDelay(wrapDelayMilliseconds)
+        self.skipEdgeBounce = skipEdgeBounce
         self.holdCancelEnabled = holdCancelEnabled
         self.holdCancelMilliseconds = Self.clampHoldCancel(holdCancelMilliseconds)
     }

@@ -6,6 +6,7 @@ import Testing
         let settings = EdgeWrapSettings()
         #expect(settings == EdgeWrapSettings.defaults)
         #expect(settings.wrapDelayMilliseconds == 500)
+        #expect(settings.skipEdgeBounce == false)
         #expect(settings.holdCancelEnabled == true)
         #expect(settings.holdCancelMilliseconds == 350)
         #expect(settings.isDefault == true)
@@ -14,11 +15,12 @@ import Testing
     }
 
     @Test func initClampsWrapDelayAndHoldCancel() {
-        #expect(EdgeWrapSettings(wrapDelayMilliseconds: -50).wrapDelayMilliseconds == 0)
-        #expect(EdgeWrapSettings(wrapDelayMilliseconds: 999).wrapDelayMilliseconds == 700)
-        #expect(EdgeWrapSettings(wrapDelayMilliseconds: 0).wrapDelayMilliseconds == 0)
-        #expect(EdgeWrapSettings(wrapDelayMilliseconds: 320).wrapDelayMilliseconds == 320)
+        #expect(EdgeWrapSettings(wrapDelayMilliseconds: -50).wrapDelayMilliseconds == 400)
+        #expect(EdgeWrapSettings(wrapDelayMilliseconds: 300).wrapDelayMilliseconds == 400)
+        #expect(EdgeWrapSettings(wrapDelayMilliseconds: 400).wrapDelayMilliseconds == 400)
+        #expect(EdgeWrapSettings(wrapDelayMilliseconds: 500).wrapDelayMilliseconds == 500)
         #expect(EdgeWrapSettings(wrapDelayMilliseconds: 700).wrapDelayMilliseconds == 700)
+        #expect(EdgeWrapSettings(wrapDelayMilliseconds: 999).wrapDelayMilliseconds == 700)
 
         #expect(EdgeWrapSettings(holdCancelMilliseconds: 50).holdCancelMilliseconds == 200)
         #expect(EdgeWrapSettings(holdCancelMilliseconds: 1500).holdCancelMilliseconds == 800)
@@ -31,14 +33,16 @@ import Testing
         var settings = EdgeWrapSettings()
 
         settings.wrapDelayMilliseconds = -50
-        #expect(settings.wrapDelayMilliseconds == 0)
-        settings.wrapDelayMilliseconds = 999
-        #expect(settings.wrapDelayMilliseconds == 700)
-        settings.wrapDelayMilliseconds = 0
-        #expect(settings.wrapDelayMilliseconds == 0)
-        settings.wrapDelayMilliseconds = 320
-        #expect(settings.wrapDelayMilliseconds == 320)
+        #expect(settings.wrapDelayMilliseconds == 400)
+        settings.wrapDelayMilliseconds = 300
+        #expect(settings.wrapDelayMilliseconds == 400)
+        settings.wrapDelayMilliseconds = 400
+        #expect(settings.wrapDelayMilliseconds == 400)
+        settings.wrapDelayMilliseconds = 500
+        #expect(settings.wrapDelayMilliseconds == 500)
         settings.wrapDelayMilliseconds = 700
+        #expect(settings.wrapDelayMilliseconds == 700)
+        settings.wrapDelayMilliseconds = 999
         #expect(settings.wrapDelayMilliseconds == 700)
 
         settings.holdCancelMilliseconds = 50
@@ -61,9 +65,19 @@ import Testing
         #expect(settings.isDefault == false)
     }
 
+    @Test func enablingSkipEdgeBounceIsNotDefault() {
+        var settings = EdgeWrapSettings()
+        #expect(settings.skipEdgeBounce == false)
+
+        settings.skipEdgeBounce = true
+
+        #expect(settings.isDefault == false)
+    }
+
     @Test func restoreDefaultsResetsAllProperties() {
         var settings = EdgeWrapSettings(
-            wrapDelayMilliseconds: 320,
+            wrapDelayMilliseconds: 420,
+            skipEdgeBounce: true,
             holdCancelEnabled: false,
             holdCancelMilliseconds: 500
         )
@@ -73,6 +87,7 @@ import Testing
 
         #expect(settings == EdgeWrapSettings.defaults)
         #expect(settings.wrapDelayMilliseconds == 500)
+        #expect(settings.skipEdgeBounce == false)
         #expect(settings.holdCancelEnabled == true)
         #expect(settings.holdCancelMilliseconds == 350)
         #expect(settings.isDefault == true)

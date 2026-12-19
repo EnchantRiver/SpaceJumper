@@ -130,12 +130,12 @@ public final class SpaceSwitcher {
     /// Moves one Space left or right on the active display. Returns the Space
     /// switched to, or nil at either end unless `wrapsAround`.
     @discardableResult
-    public func move(_ direction: Direction, afterSwipe: Bool = false) -> UInt64? {
+    public func move(_ direction: Direction, afterSwipe: Bool = false, suppressedEdgeBounce: Bool = false) -> UInt64? {
         guard let display = activeDisplay(),
               let target = SpaceNavigator.neighbour(of: currentSpace(of: display), in: display.spaces,
                                                     direction: direction, wraps: wrapsAround)
         else { return nil }
-        guard switchTo(target, on: display, direction: direction, afterSwipe: afterSwipe) else { return nil }
+        guard switchTo(target, on: display, direction: direction, afterSwipe: afterSwipe, suppressedEdgeBounce: suppressedEdgeBounce) else { return nil }
         return target
     }
 
@@ -202,7 +202,7 @@ public final class SpaceSwitcher {
     /// the others are hidden when it ends; a switch during a slide first ends
     /// that slide at once.
     @discardableResult
-    public func switchTo(_ space: UInt64, on display: DisplaySpaces, direction: Direction? = nil, afterSwipe: Bool = false) -> Bool {
+    public func switchTo(_ space: UInt64, on display: DisplaySpaces, direction: Direction? = nil, afterSwipe: Bool = false, suppressedEdgeBounce: Bool = false) -> Bool {
         animator.finish()
         lastSpaceSwitchingError = nil
         let current = currentSpace(of: display)
@@ -224,7 +224,7 @@ public final class SpaceSwitcher {
                 missionControlPending = (display.identifier, space)
                 missionControlQueue.async { [server, weak self] in
                     let error = useNative
-                        ? server.switchSpaceViaNativeDesktopShortcut(space, on: display, afterSwipe: afterSwipe, settleDelay: settleDelay, isCancelled: isCancelled)
+                        ? server.switchSpaceViaNativeDesktopShortcut(space, on: display, afterSwipe: afterSwipe, settleDelay: settleDelay, suppressedEdgeBounce: suppressedEdgeBounce, isCancelled: isCancelled)
                         : server.switchSpaceViaMissionControl(space, on: display)
                     DispatchQueue.main.async { [weak self] in
                         guard let self, self.missionControlRequestID == requestID else { return }
@@ -247,7 +247,7 @@ public final class SpaceSwitcher {
             }
 
             let error = useNative
-                ? server.switchSpaceViaNativeDesktopShortcut(space, on: display, afterSwipe: afterSwipe, settleDelay: settleDelay, isCancelled: { false })
+                ? server.switchSpaceViaNativeDesktopShortcut(space, on: display, afterSwipe: afterSwipe, settleDelay: settleDelay, suppressedEdgeBounce: suppressedEdgeBounce, isCancelled: { false })
                 : server.switchSpaceViaMissionControl(space, on: display)
             if let error {
                 lastSpaceSwitchingError = error

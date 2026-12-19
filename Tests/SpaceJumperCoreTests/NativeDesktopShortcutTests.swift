@@ -703,6 +703,8 @@ import Testing
 
     @Test func defaultTimingConstantsMatchConfiguredValues() {
         #expect(NativeDesktopShortcut.swipeSettleDelay == 0.50)
+        #expect(NativeDesktopShortcut.fastSwipeSettleDelay == 0.04)
+        #expect(NativeDesktopShortcut.fastSwipeRetryIntervals == [0.12, 0.22, 0.30])
         #expect(NativeDesktopShortcut.swipeRetryInterval == 0.13)
         #expect(NativeDesktopShortcut.swipeMaxPostAttempts == 3)
         #expect(NativeDesktopShortcut.pollInterval == 0.01)
@@ -838,5 +840,128 @@ import Testing
         )
         #expect(!midWaitResult)
         #expect(sleepCount == 1)
+    }
+
+    @Test func executeSwitchFastSwipeRetryIntervalsScheduleAndCapAtFourAttempts() {
+        let initial = makeDisplay(current: 10, spaces: [(10, 0), (20, 0)])
+        let target = makeDisplay(current: 20, spaces: [(10, 0), (20, 0)])
+        let shortcut = desktopShortcut(2)
+        let initialDelay = NativeDesktopShortcut.fastSwipeSettleDelay
+        let retryIntervals = NativeDesktopShortcut.fastSwipeRetryIntervals
+
+        // Confirms on attempt 1 (post at 0.04).
+        do {
+            var clock = 0.0
+            var postTimes: [Double] = []
+            let error = NativeDesktopShortcut.executeSwitch(
+                target: 20,
+                on: initial,
+                shortcutNumber: 2,
+                shortcut: shortcut,
+                initialSpace: 10,
+                afterSwipe: true,
+                initialDelay: initialDelay,
+                retryIntervals: retryIntervals,
+                currentDisplays: { postTimes.count >= 1 ? [target] : [initial] },
+                currentFlags: { 0 },
+                postShortcut: { _, _ in
+                    postTimes.append(clock)
+                    return true
+                },
+                now: { clock },
+                sleep: { clock += $0 }
+            )
+            #expect(error == nil)
+            #expect(postTimes.count == 1)
+            #expect(abs(postTimes[0] - 0.04) < 1e-9)
+        }
+
+        // Confirms on attempt 2 (posts at 0.04, 0.16).
+        do {
+            var clock = 0.0
+            var postTimes: [Double] = []
+            let error = NativeDesktopShortcut.executeSwitch(
+                target: 20,
+                on: initial,
+                shortcutNumber: 2,
+                shortcut: shortcut,
+                initialSpace: 10,
+                afterSwipe: true,
+                initialDelay: initialDelay,
+                retryIntervals: retryIntervals,
+                currentDisplays: { postTimes.count >= 2 ? [target] : [initial] },
+                currentFlags: { 0 },
+                postShortcut: { _, _ in
+                    postTimes.append(clock)
+                    return true
+                },
+                now: { clock },
+                sleep: { clock += $0 }
+            )
+            #expect(error == nil)
+            #expect(postTimes.count == 2)
+            #expect(abs(postTimes[0] - 0.04) < 1e-9)
+            #expect(abs(postTimes[1] - 0.16) < 1e-9)
+        }
+
+        // Confirms on attempt 4 (posts at 0.04, 0.16, 0.38, 0.68).
+        do {
+            var clock = 0.0
+            var postTimes: [Double] = []
+            let error = NativeDesktopShortcut.executeSwitch(
+                target: 20,
+                on: initial,
+                shortcutNumber: 2,
+                shortcut: shortcut,
+                initialSpace: 10,
+                afterSwipe: true,
+                initialDelay: initialDelay,
+                retryIntervals: retryIntervals,
+                currentDisplays: { postTimes.count >= 4 ? [target] : [initial] },
+                currentFlags: { 0 },
+                postShortcut: { _, _ in
+                    postTimes.append(clock)
+                    return true
+                },
+                now: { clock },
+                sleep: { clock += $0 }
+            )
+            #expect(error == nil)
+            #expect(postTimes.count == 4)
+            #expect(abs(postTimes[0] - 0.04) < 1e-9)
+            #expect(abs(postTimes[1] - 0.16) < 1e-9)
+            #expect(abs(postTimes[2] - 0.38) < 1e-9)
+            #expect(abs(postTimes[3] - 0.68) < 1e-9)
+        }
+
+        // Caps at 4 attempts on timeout (posts at 0.04, 0.16, 0.38, 0.68).
+        do {
+            var clock = 0.0
+            var postTimes: [Double] = []
+            let error = NativeDesktopShortcut.executeSwitch(
+                target: 20,
+                on: initial,
+                shortcutNumber: 2,
+                shortcut: shortcut,
+                initialSpace: 10,
+                afterSwipe: true,
+                initialDelay: initialDelay,
+                retryIntervals: retryIntervals,
+                currentDisplays: { [initial] },
+                currentFlags: { 0 },
+                postShortcut: { _, _ in
+                    postTimes.append(clock)
+                    return true
+                },
+                now: { clock },
+                sleep: { clock += $0 }
+            )
+            #expect(postTimes.count == 4)
+            #expect(abs(postTimes[0] - 0.04) < 1e-9)
+            #expect(abs(postTimes[1] - 0.16) < 1e-9)
+            #expect(abs(postTimes[2] - 0.38) < 1e-9)
+            #expect(abs(postTimes[3] - 0.68) < 1e-9)
+            #expect(error == "WindowServer did not confirm Space 20 on display DISPLAY-1 after posting ⌃2 (it reports 10).")
+        }
     }
 }

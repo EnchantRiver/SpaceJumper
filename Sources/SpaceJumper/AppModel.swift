@@ -44,6 +44,7 @@ final class AppModel: ObservableObject {
         /// menuBarHideDelayMilliseconds -int N`. Read every 5 s.
         static let menuBarHideDelay = "menuBarHideDelayMilliseconds"
         static let useNativeDesktopShortcuts = "useNativeDesktopShortcuts"
+        static let skipEdgeBounce = "nativeSwipeSkipEdgeBounce"
         static let nativeSwipeWrapDelay = "nativeSwipeWrapDelayMilliseconds"
         static let wrapHoldCancelEnabled = "wrapHoldCancelEnabled"
         static let wrapHoldCancelMilliseconds = "wrapHoldCancelMilliseconds"
@@ -81,8 +82,19 @@ final class AppModel: ObservableObject {
             updateGestureTap()
         }
     }
+    /// Suppress the native black edge bounce during wrap-around using an
+    /// active event tap when permitted.
+    @Published var skipEdgeBounce: Bool {
+        didSet {
+            UserDefaults.standard.set(skipEdgeBounce, forKey: Key.skipEdgeBounce)
+            updateGestureTap()
+        }
+    }
+    /// Whether the app currently has permission to run the active
+    /// suppress-edge-bounce tap.
+    @Published private(set) var canSuppressEdgeBounce = GestureTap.hasAccessibilityPermission || CGPreflightPostEventAccess()
     /// Delay before posting the native desktop shortcut after an edge swipe,
-    /// in milliseconds (0 ... 700).
+    /// in milliseconds (400 ... 700).
     @Published var nativeSwipeWrapDelayMilliseconds: Int {
         didSet {
             let clamped = EdgeWrapSettings.clampWrapDelay(nativeSwipeWrapDelayMilliseconds)
@@ -317,13 +329,25 @@ final class AppModel: ObservableObject {
                                      Key.menuBarRevealsSooner: false,
                                      Key.menuBarRevealWait: 0,
                                      Key.useNativeDesktopShortcuts: false,
+                                     Key.skipEdgeBounce: EdgeWrapSettings.defaultSkipEdgeBounce,
                                      Key.nativeSwipeWrapDelay: EdgeWrapSettings.defaultWrapDelayMilliseconds,
                                      Key.wrapHoldCancelEnabled: EdgeWrapSettings.defaultHoldCancelEnabled,
                                      Key.wrapHoldCancelMilliseconds: EdgeWrapSettings.defaultHoldCancelMilliseconds])
         useNativeDesktopShortcuts = defaults.bool(forKey: Key.useNativeDesktopShortcuts)
-        nativeSwipeWrapDelayMilliseconds = EdgeWrapSettings.clampWrapDelay(defaults.integer(forKey: Key.nativeSwipeWrapDelay))
+        skipEdgeBounce = defaults.bool(forKey: Key.skipEdgeBounce)
+        let rawWrapDelay = defaults.integer(forKey: Key.nativeSwipeWrapDelay)
+        let clampedWrapDelay = EdgeWrapSettings.clampWrapDelay(rawWrapDelay)
+        nativeSwipeWrapDelayMilliseconds = clampedWrapDelay
+        if defaults.object(forKey: Key.nativeSwipeWrapDelay) != nil && rawWrapDelay != clampedWrapDelay {
+            defaults.set(clampedWrapDelay, forKey: Key.nativeSwipeWrapDelay)
+        }
         wrapHoldCancelEnabled = defaults.bool(forKey: Key.wrapHoldCancelEnabled)
-        wrapHoldCancelMilliseconds = EdgeWrapSettings.clampHoldCancel(defaults.integer(forKey: Key.wrapHoldCancelMilliseconds))
+        let rawHoldCancel = defaults.integer(forKey: Key.wrapHoldCancelMilliseconds)
+        let clampedHoldCancel = EdgeWrapSettings.clampHoldCancel(rawHoldCancel)
+        wrapHoldCancelMilliseconds = clampedHoldCancel
+        if defaults.object(forKey: Key.wrapHoldCancelMilliseconds) != nil && rawHoldCancel != clampedHoldCancel {
+            defaults.set(clampedHoldCancel, forKey: Key.wrapHoldCancelMilliseconds)
+        }
         spaceModifiers = SpaceModifiers.stored(modifiers: defaults.object(forKey: Key.spaceModifiers) as? Int,
                                                legacyPrefix: defaults.string(forKey: Key.modifierPrefix))
         arrowKeysEnabled = defaults.bool(forKey: Key.arrowKeys)
@@ -383,7 +407,7 @@ final class AppModel: ObservableObject {
         gestureTap.onSwitch = { [weak self] direction in
             guard let self, let switcher = self.switcher else { return }
             log.info("swipe \(direction.rawValue, privacy: .public)")
-            switcher.move(direction, afterSwipe: self.usesMissionControlFallback)
+            switcher.move(direction, afterSwipe: self.usesMissionControlFallback, suppressedEdgeBounce: self.gestureTap.isSuppressingEdgeBounce)
             self.refresh()
         }
         gestureTap.shouldWrapAtBoundary = { [weak self] direction in
@@ -459,6 +483,7 @@ final class AppModel: ObservableObject {
 
     func restoreEdgeWrapDefaults() {
         let defaults = EdgeWrapSettings.defaults
+        skipEdgeBounce = defaults.skipEdgeBounce
         nativeSwipeWrapDelayMilliseconds = defaults.wrapDelayMilliseconds
         wrapHoldCancelEnabled = defaults.holdCancelEnabled
         wrapHoldCancelMilliseconds = defaults.holdCancelMilliseconds
@@ -923,6 +948,13 @@ final class AppModel: ObservableObject {
         if nativePostingAllowed != allowed {
             nativePostingAllowed = allowed
         }
+        let suppressAllowed = GestureTap.hasAccessibilityPermission || allowed
+        if canSuppressEdgeBounce != suppressAllowed {
+            canSuppressEdgeBounce = suppressAllowed
+            if skipEdgeBounce {
+                updateGestureTap()
+            }
+        }
     }
 
     func setOpensAtLogin(_ enabled: Bool) {
@@ -1135,7 +1167,9 @@ final class AppModel: ObservableObject {
             .init("WindowManager Accessibility", MissionControlSpaceSwitcher.hasAccessibilityPermission ? "granted" : "NOT granted"),
             .init("Input monitoring", CGPreflightListenEventAccess() ? "granted" : "NOT granted"),
             .init("Swipe tap active", gestureTap.isRunning
-                  ? (usesMissionControlFallback ? "active (listen-only)" : "active")
+                  ? (gestureTap.isSuppressingEdgeBounce
+                     ? "active (suppress-edge-bounce)"
+                     : (usesMissionControlFallback ? "active (listen-only)" : "active"))
                   : "inactive"),
             .init("Modifier keys", KeyCombination.symbols(spaceModifiers)),
             .init("Move between Spaces", arrowKeysEnabled ? "on" : "off"),
@@ -1147,6 +1181,7 @@ final class AppModel: ObservableObject {
                     : "native macOS; no wrap tap"
                   : swipesEnabled ? "on" : "off"),
             .init("Wrap around", wrapsAround ? "on" : "off"),
+            .init("Skip edge bounce", skipEdgeBounce ? (gestureTap.isSuppressingEdgeBounce ? "on (active)" : "on (listen-only fallback)") : "off"),
             .init("Edge-wrap delay", "\(nativeSwipeWrapDelayMilliseconds) ms"),
             .init("Edge hold-to-cancel", wrapHoldCancelEnabled ? "on, \(wrapHoldCancelMilliseconds) ms" : "off"),
             .init("Go to the previous Space", previousSpaceShortcut.map { shortcut in
@@ -1217,14 +1252,27 @@ final class AppModel: ObservableObject {
             swipesNeedAccess = false
             return
         }
-        // On Mission Control fallback, wait for WindowManager AX and
-        // non-prompting Input Monitoring preflight rather than requiring
-        // global AX or triggering an automatic permission prompt.
-        let canAttemptTap = usesMissionControlFallback
-            ? ((useNativeDesktopShortcuts || MissionControlSpaceSwitcher.hasAccessibilityPermission) && CGPreflightListenEventAccess())
-            : GestureTap.hasAccessibilityPermission
-        if canAttemptTap,
-           gestureTap.start(preservingNativeSwipes: wrapOnlySwipes) {
+        if usesMissionControlFallback {
+            if useNativeDesktopShortcuts && skipEdgeBounce && canSuppressEdgeBounce {
+                if gestureTap.start(mode: .suppressEdgeBounceWrapAround) {
+                    stopWaitingForAccess()
+                    swipesNeedAccess = false
+                    return
+                }
+                log.info("gesture tap: suppress-edge-bounce defaultTap failed; trying listen-only fallback")
+                if CGPreflightListenEventAccess(), gestureTap.start(mode: .listenOnlyWrapAround) {
+                    stopWaitingForAccess()
+                    swipesNeedAccess = false
+                    return
+                }
+            } else if (useNativeDesktopShortcuts || MissionControlSpaceSwitcher.hasAccessibilityPermission)
+                        && CGPreflightListenEventAccess(),
+                      gestureTap.start(mode: .listenOnlyWrapAround) {
+                stopWaitingForAccess()
+                swipesNeedAccess = false
+                return
+            }
+        } else if GestureTap.hasAccessibilityPermission && gestureTap.start(mode: .interceptAll) {
             stopWaitingForAccess()
             swipesNeedAccess = false
             return
